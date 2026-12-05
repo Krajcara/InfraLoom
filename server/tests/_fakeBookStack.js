@@ -14,6 +14,7 @@ function startFakeBookStack() {
     { id: 12, book_id: 1, name: '2026-12-05 – 502 Bad Gateway', slug: '2026-12-05-502', markdown: '**Symptom:** 502\n\n**Cause:** MariaDB (LXC 203) did not start after atlas rebooted\n\n**Fix:** `pct start 203`', html: '', updated_at: '2026-12-05T18:00:00Z' },
     { id: 21, book_id: 2, name: 'Overview', slug: 'overview', markdown: 'Plex runs on zeus, LXC 301.', html: '', updated_at: '2026-11-01T10:00:00Z' },
     { id: 31, book_id: 3, name: 'Fix a full root disk on Debian', slug: 'full-root-disk', markdown: 'Run `du -xh / | sort -h | tail` and clear `/var/log/journal` with `journalctl --vacuum-size=200M`. ' + 'x'.repeat(8000), html: '', updated_at: '2026-10-01T10:00:00Z' },
+    { id: 41, book_id: 3, name: 'Adding a new Conditional Forwarder zone', slug: 'conditional-forwarder', markdown: '1. Go to Zones → Add Zone\n2. Select Conditional Forwarder\n3. Zone Name: enter the domain\n4. Add Record → Type: FWD', html: '', updated_at: '2026-11-20T10:00:00Z' },
   ];
   const books = [
     { id: 1, name: 'BookStack', slug: 'bookstack' },

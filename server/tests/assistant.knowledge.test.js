@@ -54,7 +54,7 @@ test('only administrators get the wiki tools by default; "all" opens them to eve
   assert.equal((await c.viewer.get(`${A}/status`)).body.knowledge, false);
   const admin = await chat(c.admin, 'hello');
   assert.ok(['find_runbook', 'search_knowledge', 'read_page'].every((t) => admin.toolsOffered.includes(t)));
-  assert.match(ai.log.at(-1).messages[0].content, /call find_runbook with the service name first/);
+  assert.match(ai.log.at(-1).messages[0].content, /call find_runbook with the service name/);
   // a model that names a tool it was not given is refused
   const sneaky = await chat(c.viewer, 'search_knowledge');
   assert.equal(sneaky.events.filter((e) => e.type === 'tool').length, 0, 'the viewer was not offered the tool, so it is not called');
@@ -92,6 +92,24 @@ test('search_knowledge covers the whole wiki and read_page shortens long pages',
   ai.state.toolArgs.read_page = { id: 'abc' };
   await chat(c.admin, 'read_page');
   assert.match(lastToolResult().error, /numeric id/);
+});
+
+test('every question is looked up in the wiki first, so a small model answers from the user\'s own pages', async () => {
+  const r = await chat(c.admin, 'for Technitium DNS how to Adding a new Conditional Forwarder zone?');
+  assert.equal(r.events.find((e) => e.type === 'tool')?.name, 'search_knowledge', 'the chat shows that the wiki was searched');
+  const req = ai.log.filter((b) => b.tools).at(-1);
+  const ctx = req.messages.find((m) => m.role === 'system' && m.content.startsWith('Wiki pages found for this question'));
+  assert.ok(ctx, 'the found pages are given to the model');
+  assert.match(ctx.content, /Adding a new Conditional Forwarder zone/);
+  assert.match(ctx.content, /Select Conditional Forwarder/);
+  assert.match(ctx.content, /\/books\/linux-notes\/page\/conditional-forwarder/);
+  assert.equal(req.messages.at(-1).role, 'user', 'the question stays last');
+  assert.match(req.messages[0].content, /never say a question is\s+outside your scope/);
+  const q = bs.log.filter((l) => l.path === '/api/search').at(-1).query;
+  assert.ok(/technitium/.test(q) && /forwarder/.test(q) && !/how%20to/.test(q), 'searches with keywords, not the whole sentence');
+  // users without the wiki get no lookup
+  await chat(c.viewer, 'for Technitium DNS how to Adding a new Conditional Forwarder zone?');
+  assert.ok(!ai.log.filter((b) => b.tools).at(-1).messages.some((m) => m.content?.startsWith?.('Wiki pages found')));
 });
 
 test('BookStack being down or refusing the token is reported to the model, not crashed on', async () => {

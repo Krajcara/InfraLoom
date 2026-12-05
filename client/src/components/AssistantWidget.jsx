@@ -261,7 +261,7 @@ export default function AssistantWidget() {
           <header className="assistant-head">
             {status.avatar ? <img className="assistant-head-avatar" src={status.avatar} alt="" /> : <Bot size={18} />}
             <strong>{status.name}</strong>
-            <span className="muted assistant-sub">read-only assistant</span>
+            <span className="muted assistant-sub">read-only assistant{status.knowledge ? ' · reads your wiki' : ''}</span>
             {canDraft && (
               <button className="btn-link" onClick={draftNote} disabled={busy} title="Draft an incident note for the wiki from this conversation" aria-label="Draft an incident note"><FileText size={15} /></button>
             )}

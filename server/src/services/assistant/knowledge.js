@@ -170,6 +170,49 @@ async function searchKnowledge({ query } = {}) {
   };
 }
 
+// ── automatic wiki lookup for every question ──
+// A small model often answers from its own "knowledge" (or declares a question out of scope) instead of calling the
+// search tool. So before the model sees a question, the server searches the wiki itself and hands the model the best
+// matches; the model can still call the tools for more.
+
+const STOPWORDS = new Set(('a an the and or but for to of in on at by with from as is are was were be been being do does did how what when where why which ' +
+  'who whom can could should would will shall may might must i me my we our you your it its this that these those there here please ' +
+  'help need want show tell give get set use using make add adding new about into out up down not no yes any some all just also ' +
+  'kako sta šta da li za na u je su se mi ti me te od do sa iz po').split(' '));
+
+function keywords(question) {
+  const words = String(question || '').toLowerCase().replace(/[^\p{L}\p{N}\s._-]/gu, ' ').split(/\s+/)
+    .map((w) => w.replace(/^[._-]+|[._-]+$/g, ''))
+    .filter((w) => w.length >= 3 && !STOPWORDS.has(w));
+  return [...new Set(words)].slice(0, 8);
+}
+
+async function searchPages(terms, k) {
+  if (!terms.length) return [];
+  const res = await bsGet(`/search?count=5&query=${encodeURIComponent(`${terms.join(' ')} {type:page}`)}`, k);
+  return (res.data || []).filter((r) => r.type === 'page');
+}
+
+/** Searches the wiki for a question. Resolves to { terms, results, best } or null when nothing is found. Never throws. */
+async function autoContext(question) {
+  try {
+    const k = getRaw();
+    const terms = keywords(question);
+    if (!terms.length) return null;
+    // all keywords first, then fewer (the longest words carry the most meaning)
+    const byLength = [...terms].sort((a, b) => b.length - a.length);
+    let hits = await searchPages(terms, k);
+    if (!hits.length && terms.length > 2) hits = await searchPages(byLength.slice(0, 2), k);
+    if (!hits.length) hits = await searchPages(byLength.slice(0, 1), k);
+    if (!hits.length) return null;
+    const results = hits.slice(0, 3).map((r) => ({ id: r.id, title: r.name, book: r.book?.name, url: pageUrl(k, r) }));
+    const best = await readPageText(hits[0].id, 2500, k).catch(() => null);
+    return { terms, results, best };
+  } catch (err) {
+    return { error: err.message };
+  }
+}
+
 async function readPage({ id } = {}) {
   const n = parseInt(id, 10);
   if (!Number.isFinite(n) || n <= 0) return { error: 'Give the numeric id of a page (from find_runbook or search_knowledge).' };
@@ -243,4 +286,4 @@ async function test(override = {}) {
   }
 }
 
-module.exports = { DEFINITIONS, HANDLERS, allowedFor, isConfigured, publicSettings, saveSettings, test, _internal: { htmlToText } };
+module.exports = { DEFINITIONS, HANDLERS, autoContext, allowedFor, isConfigured, publicSettings, saveSettings, test, _internal: { htmlToText, keywords } };
