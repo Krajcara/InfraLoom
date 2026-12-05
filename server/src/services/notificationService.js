@@ -1,6 +1,7 @@
 'use strict';
 
 const db = require('../db/database');
+const { forChat } = require('../lib/chatText');
 
 // Event types the app can notify about. Keep this list in sync with every
 // place that calls notify(message, eventType) — the Settings UI reads it
@@ -119,7 +120,7 @@ async function sendSlack(s, message) {
   const res = await fetch(s.slack_webhook_url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: message }),
+    body: JSON.stringify({ text: forChat(message) }),
   });
   if (!res.ok) throw new Error(`Slack webhook returned ${res.status}`);
 }
@@ -129,7 +130,7 @@ async function sendDiscord(s, message) {
   const res = await fetch(s.discord_webhook_url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: message }),
+    body: JSON.stringify({ content: forChat(message) }),
   });
   if (!res.ok) throw new Error(`Discord webhook returned ${res.status}`);
 }
