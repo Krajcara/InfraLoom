@@ -4,16 +4,47 @@ const express = require('express');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { writeAuditLog } = require('../middleware/audit');
 const assistant = require('../services/assistant');
+const avatar = require('../services/assistant/avatar');
 
 const router = express.Router();
 router.use(requireAuth);
 
 const admin = requireRole('superadmin', 'admin');
 
-// GET /api/assistant/status — every signed-in user: is the chat on, and what is it called
+// GET /api/assistant/status — every signed-in user: is the chat on, what is it called, its picture, may this user use the wiki
 router.get('/status', (req, res) => {
   const s = assistant.getSettings();
-  res.json({ enabled: s.enabled, name: s.name });
+  const av = avatar.info();
+  res.json({ enabled: s.enabled, name: s.name, avatar: av ? `/api/assistant/avatar?v=${av.version}` : null, knowledge: s.enabled && assistant.knowledge.allowedFor(req.user) });
+});
+
+// GET /api/assistant/avatar — the assistant's picture (every signed-in user)
+router.get('/avatar', (req, res) => {
+  const a = avatar.get();
+  if (!a) return res.status(404).json({ error: 'No picture set' });
+  res.setHeader('Content-Type', a.type);
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(a.data);
+});
+
+// POST /api/assistant/avatar — administrators: the picture as the request body (PNG, JPEG or WebP, up to 512 KB)
+router.post('/avatar', admin, express.raw({ type: () => true, limit: '1mb' }), (req, res) => {
+  let saved;
+  try {
+    saved = avatar.save(req.body);
+  } catch (err) {
+    return res.status(400).json({ error: err.message });
+  }
+  writeAuditLog({ user_id: req.user.id, username: req.user.username, action: 'assistant.avatar_update', module: 'assistant', details: { type: saved.type, bytes: saved.bytes }, ip_address: req.ip });
+  res.json({ ok: true, avatar: `/api/assistant/avatar?v=${saved.version}` });
+});
+
+// DELETE /api/assistant/avatar — administrators: back to the default icon
+router.delete('/avatar', admin, (req, res) => {
+  avatar.remove();
+  writeAuditLog({ user_id: req.user.id, username: req.user.username, action: 'assistant.avatar_remove', module: 'assistant', ip_address: req.ip });
+  res.json({ ok: true });
 });
 
 // GET /api/assistant/settings — administrators
@@ -25,7 +56,9 @@ router.get('/settings', admin, (req, res) => {
 router.put('/settings', admin, (req, res) => {
   const b = req.body || {};
   const input = {};
-  for (const k of ['enabled', 'name', 'ollama_url', 'model', 'num_ctx', 'report_enabled', 'report_time']) if (k in b) input[k] = b[k];
+  for (const k of ['enabled', 'name', 'ollama_url', 'model', 'num_ctx', 'report_enabled', 'report_time', 'explain_enabled', 'kb_url', 'kb_token_id', 'kb_token_secret', 'kb_shelf', 'kb_access']) {
+    if (k in b) input[k] = b[k];
+  }
   let saved;
   try {
     saved = assistant.saveSettings(input);
@@ -34,7 +67,11 @@ router.put('/settings', admin, (req, res) => {
   }
   writeAuditLog({
     user_id: req.user.id, username: req.user.username, action: 'assistant.settings_update', module: 'assistant',
-    details: { enabled: saved.enabled, ollama_url: saved.ollama_url, model: saved.model, report_enabled: saved.report_enabled, report_time: saved.report_time },
+    details: {
+      enabled: saved.enabled, ollama_url: saved.ollama_url, model: saved.model, report_enabled: saved.report_enabled, report_time: saved.report_time,
+      explain_enabled: saved.explain_enabled, kb_url: saved.kb_url, kb_shelf: saved.kb_shelf, kb_access: saved.kb_access,
+      kb_token_changed: 'kb_token_secret' in input && input.kb_token_secret !== '***',
+    },
     ip_address: req.ip,
   });
   res.json(saved);
@@ -46,6 +83,34 @@ router.post('/test', admin, async (req, res) => {
   const url = req.body?.ollama_url || s.ollama_url;
   const model = req.body?.model || s.model;
   res.json(await assistant.check(url, model));
+});
+
+// POST /api/assistant/kb-test — administrators: does the BookStack token work, and is the runbook shelf there?
+router.post('/kb-test', admin, async (req, res) => {
+  res.json(await assistant.knowledge.test(req.body || {}));
+});
+
+// POST /api/assistant/explain-test — administrators: write an explanation for a made-up alert (not sent anywhere)
+router.post('/explain-test', admin, async (req, res) => {
+  const message = String(req.body?.message || '').trim().slice(0, 300);
+  if (!message) return res.status(400).json({ error: 'Give the text of an alert to explain.' });
+  try {
+    const text = await require('../services/assistant/explain').explain([{ message, eventType: 'monitor_down', at: new Date() }]);
+    res.json({ text });
+  } catch (err) {
+    res.json({ error: err.cause?.code ? `Cannot reach Ollama (${err.cause.code})` : err.message });
+  }
+});
+
+// POST /api/assistant/incident-note — every signed-in user: a draft wiki page from the conversation (nothing is written)
+router.post('/incident-note', async (req, res) => {
+  try {
+    const r = await assistant.incidentNote({ history: req.body?.messages, user: req.user });
+    writeAuditLog({ user_id: req.user.id, username: req.user.username, action: 'assistant.incident_note', module: 'assistant', ip_address: req.ip });
+    res.json(r);
+  } catch (err) {
+    res.status(err.status || 502).json({ error: err.cause?.code ? `Cannot reach Ollama (${err.cause.code})` : err.message });
+  }
 });
 
 // POST /api/assistant/report — administrators: build the daily report now; { send: true } also sends it

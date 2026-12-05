@@ -279,7 +279,7 @@ back, and an amber banner on every page reminds you that alerts are muted.
 
 In-app bell with live toasts, plus Telegram, Slack, Discord, ntfy, Pushover and e-mail. Every event type
 (monitor down/up, SSL/licence/Entra expiry, new or offline network device, hypervisor unreachable, UPS on battery,
-low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching, the assistant's daily report) can be switched per channel, with quiet hours, and muted per target by a
+low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching, the assistant's daily report and alert explanations) can be switched per channel, with quiet hours, and muted per target by a
 [maintenance window](#maintenance-windows).
 
 ### Assistant
@@ -297,6 +297,19 @@ both answered by a language model on **your own [Ollama](https://ollama.com) ser
 - **Daily report** at a time you choose: a short plain-text summary (problems, what expires soon, alerts of the last
   24 hours) sent through the notification channels as the event *Assistant: daily status report*. Quiet hours apply.
   If Ollama cannot be reached, a plain report without the AI summary is sent instead, so the report never goes missing.
+- **Knowledge base (BookStack):** with a BookStack API token, the assistant reads your wiki — a shelf of runbooks (one book
+  per service, named like the service in InfraLoom, with an *Overview* page and a page per past incident) plus search across
+  the whole wiki. Advice names the page it came from, with a link. Give the token to a BookStack user that may only **view**
+  (and use the API): what that user cannot see, the assistant cannot see. By default only administrators get the wiki in the
+  chat; it can be opened to every role.
+- **Explanations after alerts** (optional): after a monitor goes down, a hypervisor is unreachable, a usage or device health
+  level turns critical, a UPS stops answering or a patch run fails, the alert goes out at once as always; about a minute later
+  a second message (*Assistant: explanation after an alert*) says what is related right now and the first steps from the
+  runbook. Alerts close together are explained in one message, at most 10 an hour.
+- **Incident notes:** after a problem is solved in the chat, one click drafts a wiki page from the conversation (symptom,
+  cause, fix, prevention; unknown parts marked TODO) to copy into BookStack. Nothing is written to BookStack by InfraLoom.
+- **Picture and name:** give the assistant its own name and picture (PNG, JPEG or WebP, up to 512 KB) in Settings → Assistant.
+  The picture is kept in this installation's database, not in the code.
 - **Alerts stay deterministic:** "something is down" keeps coming from the normal notification rules; the model is never
   in that path.
 - One model request runs at a time (small GPUs). Use a model with tool calling, e.g. `qwen3:4b-instruct`; a 4 GB GPU

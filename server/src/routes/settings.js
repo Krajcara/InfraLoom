@@ -19,6 +19,7 @@ const SECRET_KEYS = [
   'pushover_app_token',
   'pushover_user_key',
   'graph_client_secret',
+  'assistant_kb_token_secret',
 ];
 
 const ALL_KEYS = [
@@ -53,7 +54,8 @@ const ALL_KEYS = [
 const MASK = '***';
 
 function getSettings(maskSecrets = true) {
-  const rows = db.prepare('SELECT key, value FROM settings').all();
+  // the assistant's picture is a large blob with its own route — not part of the settings list
+  const rows = db.prepare("SELECT key, value FROM settings WHERE key <> 'assistant_avatar'").all();
   const s = {};
   rows.forEach((r) => {
     s[r.key] = maskSecrets && SECRET_KEYS.includes(r.key) && r.value ? MASK : r.value;

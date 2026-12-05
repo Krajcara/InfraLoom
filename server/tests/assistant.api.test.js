@@ -31,7 +31,7 @@ const ask = (q) => [{ role: 'user', content: q }];
 
 test('the assistant is off by default; only administrators see and change its settings', async () => {
   assert.equal((await c.anon.get(`${A}/status`)).status, 401);
-  assert.deepEqual((await c.viewer.get(`${A}/status`)).body, { enabled: false, name: 'Jarvis' });
+  assert.deepEqual((await c.viewer.get(`${A}/status`)).body, { enabled: false, name: 'Jarvis', avatar: null, knowledge: false });
   assert.equal((await c.viewer.get(`${A}/settings`)).status, 403);
   assert.equal((await c.operator.put(`${A}/settings`, { enabled: true })).status, 403);
   const off = await chat(c.viewer, ask('hello'));
@@ -47,7 +47,7 @@ test('settings are checked, saved and written to the audit log', async () => {
   assert.equal(ok.status, 200);
   assert.equal(ok.body.ollama_url, ai.url, 'trailing slash removed');
   assert.equal(ok.body.enabled, true);
-  assert.deepEqual((await c.viewer.get(`${A}/status`)).body, { enabled: true, name: 'Jarvis' });
+  assert.deepEqual((await c.viewer.get(`${A}/status`)).body, { enabled: true, name: 'Jarvis', avatar: null, knowledge: false });
   const audit = JSON.stringify((await c.admin.get('/api/audit-log?limit=50')).body);
   assert.ok(audit.includes('assistant.settings_update'));
 });
@@ -141,4 +141,27 @@ test('every tool runs on a real database without errors', async () => {
   assert.ok(devices.routers.some((d) => d.startsWith('hEX (127.0.0.1)')));
   const hv = JSON.parse((await (async () => { await chat(c.operator, ask('get_hypervisors')); return ai.log.at(-1).messages.at(-1).content; })()));
   assert.match(hv.note, /No hypervisor connection/);
+});
+
+test('the assistant picture: administrators upload PNG/JPEG/WebP, everyone signed in sees it, SVG and large files are refused', async () => {
+  const up = (client, buf) => fetch(`${srv.base}${A}/avatar`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', Cookie: client.cookie }, body: buf });
+  const webp = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 '), Buffer.alloc(100, 1)]);
+  assert.equal((await c.viewer.get(`${A}/avatar`)).status, 404);
+  assert.equal((await up(c.viewer, webp)).status, 403);
+  const bad = await up(c.admin, Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'));
+  assert.equal(bad.status, 400); assert.match((await bad.json()).error, /PNG, JPEG or WebP/);
+  assert.equal((await up(c.admin, Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(600 * 1024)]))).status, 400);
+  const ok = await up(c.admin, webp);
+  assert.equal(ok.status, 200);
+  const st = (await c.viewer.get(`${A}/status`)).body;
+  assert.match(st.avatar, /^\/api\/assistant\/avatar\?v=[0-9a-f]{12}$/);
+  const img = await fetch(srv.base + st.avatar, { headers: { Cookie: c.viewer.cookie } });
+  assert.equal(img.status, 200); assert.equal(img.headers.get('content-type'), 'image/webp');
+  assert.ok(Buffer.from(await img.arrayBuffer()).equals(webp));
+  assert.equal((await fetch(srv.base + st.avatar)).status, 401, 'not public');
+  assert.equal((await c.admin.get('/api/settings')).body.assistant_avatar, undefined, 'the blob is not in the settings list');
+  assert.equal((await c.admin.del(`${A}/avatar`)).status, 200);
+  assert.equal((await c.viewer.get(`${A}/status`)).body.avatar, null);
+  const audit = JSON.stringify((await c.admin.get('/api/audit-log?limit=20')).body);
+  assert.ok(audit.includes('assistant.avatar_update') && audit.includes('assistant.avatar_remove'));
 });

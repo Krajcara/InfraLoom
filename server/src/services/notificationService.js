@@ -49,6 +49,7 @@ const EVENT_TYPES = [
   { id: 'patch_failed', label: 'Patch run failed' },
   { id: 'patch_reboot_required', label: 'Machine needs a restart after patching' },
   { id: 'assistant_daily_report', label: 'Assistant: daily status report' },
+  { id: 'assistant_alert_explanation', label: 'Assistant: explanation after an alert' },
 ];
 
 const CHANNEL_NAMES = ['app', 'telegram', 'slack', 'discord', 'ntfy', 'pushover', 'email'];
@@ -319,6 +320,8 @@ async function notify(message, eventType = null, context = null) {
       results[name] = { ok: false, error: err.message };
     }
   }
+  // After the alert is out, the assistant may follow up with an explanation (off unless turned on; never delays the alert).
+  if (eventType) require('./assistant/explain').onAlert(message, eventType);
   return results;
 }
 

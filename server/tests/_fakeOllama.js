@@ -24,7 +24,9 @@ function startFakeOllama({ models = ['qwen3:4b-instruct'] } = {}) {
       log.push(body);
       const last = body.messages[body.messages.length - 1];
       let message;
-      if (!body.tools) {
+      if (!body.tools && /incident notes/.test(body.messages[0].content)) {
+        message = { role: 'assistant', content: '# 2026-12-05 – 502 Bad Gateway\n\n**Service:** BookStack\n\n**Cause:** TODO' };
+      } else if (!body.tools) {
         message = { role: 'assistant', content: 'All systems are fine.\nNothing expires soon.' };
       } else if (last.role === 'user') {
         const tool = (body.tools || []).map((t) => t.function.name).find((n) => last.content.includes(n));

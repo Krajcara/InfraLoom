@@ -392,9 +392,11 @@ const HANDLERS = {
   recent_events: recentEvents,
 };
 
-/** Runs one tool. Errors are returned to the model as data, never thrown. */
-async function runTool(name, args) {
-  const h = HANDLERS[name];
+/** Runs one tool. Errors are returned to the model as data, never thrown. `allowed` is the list of tool names this
+ * caller was offered — a tool the model was not given is refused even if it names one. */
+async function runTool(name, args, allowed) {
+  if (allowed && !allowed.includes(name)) return { error: `Tool not available: ${name}` };
+  const h = HANDLERS[name] || require('./knowledge').HANDLERS[name];
   if (!h) return { error: `Unknown tool: ${name}` };
   try {
     return await h(args && typeof args === 'object' ? args : {});

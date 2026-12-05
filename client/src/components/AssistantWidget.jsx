@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
-import { Bot, Send, Square, Trash2, X } from 'lucide-react';
+import { Bot, Copy, FileText, Send, Square, Trash2, X } from 'lucide-react';
 import { api } from '../api';
 
 // Floating chat with the assistant (a local model behind Ollama, read-only tools). Shown only when an
@@ -16,6 +16,9 @@ const TOOL_LABELS = {
   get_hypervisors: 'Asking the hypervisors',
   list_expiring: 'Checking what expires',
   recent_events: 'Reading recent alerts',
+  find_runbook: 'Opening the runbook',
+  search_knowledge: 'Searching the wiki',
+  read_page: 'Reading a wiki page',
 };
 
 const SUGGESTIONS = [
@@ -44,15 +47,22 @@ function saveChat(messages) {
 
 // ── a very small Markdown subset, rendered as React elements (never as HTML) ──
 
+const safeUrl = (u) => /^https?:\/\//i.test(u);
+
 function inline(text) {
   const parts = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
   let last = 0;
   let m;
   while ((m = re.exec(text))) {
     if (m.index > last) parts.push(text.slice(last, m.index));
     const tok = m[0];
-    parts.push(tok.startsWith('**') ? <strong key={m.index}>{tok.slice(2, -2)}</strong> : <code key={m.index}>{tok.slice(1, -1)}</code>);
+    if (tok.startsWith('**')) parts.push(<strong key={m.index}>{tok.slice(2, -2)}</strong>);
+    else if (tok.startsWith('`')) parts.push(<code key={m.index}>{tok.slice(1, -1)}</code>);
+    else if (tok.startsWith('[')) {
+      const [, label, href] = /^\[([^\]]+)\]\((.+)\)$/.exec(tok);
+      parts.push(safeUrl(href) ? <a key={m.index} href={href} target="_blank" rel="noreferrer">{label}</a> : tok);
+    } else parts.push(<a key={m.index} href={tok} target="_blank" rel="noreferrer">{tok}</a>);
     last = m.index + tok.length;
   }
   if (last < text.length) parts.push(text.slice(last));
@@ -105,6 +115,7 @@ export default function AssistantWidget() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [activity, setActivity] = useState(null);
+  const [copied, setCopied] = useState(null);
   const abortRef = useRef(null);
   const listRef = useRef(null);
   const inputRef = useRef(null);
@@ -137,7 +148,7 @@ export default function AssistantWidget() {
     const question = (text ?? input).trim();
     if (!question || busy) return;
     setInput('');
-    const history = [...messages.filter((m) => !m.error), { role: 'user', content: question }];
+    const history = [...messages.filter((m) => !m.error && !m.note), { role: 'user', content: question }];
     setMessages([...messages, { role: 'user', content: question }, { role: 'assistant', content: '', tools: [] }]);
     setBusy(true);
     setActivity('Thinking');
@@ -194,6 +205,34 @@ export default function AssistantWidget() {
     }
   }
 
+  async function draftNote() {
+    if (busy) return;
+    const convo = messages.filter((m) => !m.error && !m.note).map(({ role, content }) => ({ role, content }));
+    setBusy(true);
+    setActivity('Writing the incident note');
+    try {
+      const r = await api.post('/assistant/incident-note', { messages: convo });
+      setMessages((prev) => [...prev, { role: 'assistant', content: r.note, note: true }]);
+    } catch (err) {
+      setMessages((prev) => [...prev, { role: 'assistant', content: `Could not write the note: ${err.message}`, error: true }]);
+    } finally {
+      setBusy(false);
+      setActivity(null);
+    }
+  }
+
+  async function copy(text, i) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(i);
+      setTimeout(() => setCopied(null), 1500);
+    } catch {
+      /* clipboard blocked (plain http): the text can still be selected by hand */
+    }
+  }
+
+  const canDraft = messages.some((m) => m.role === 'assistant' && !m.note && !m.error && m.content);
+
   function stop() {
     abortRef.current?.abort();
   }
@@ -213,16 +252,19 @@ export default function AssistantWidget() {
   return (
     <>
       {!open && (
-        <button className="assistant-fab" onClick={() => setOpen(true)} title={`Ask ${status.name}`} aria-label={`Open ${status.name}`}>
-          <Bot size={22} />
+        <button className={`assistant-fab${status.avatar ? ' has-avatar' : ''}`} onClick={() => setOpen(true)} title={`Ask ${status.name}`} aria-label={`Open ${status.name}`}>
+          {status.avatar ? <img src={status.avatar} alt="" /> : <Bot size={22} />}
         </button>
       )}
       {open && (
         <section className="assistant-panel" aria-label={`${status.name} chat`}>
           <header className="assistant-head">
-            <Bot size={18} />
+            {status.avatar ? <img className="assistant-head-avatar" src={status.avatar} alt="" /> : <Bot size={18} />}
             <strong>{status.name}</strong>
             <span className="muted assistant-sub">read-only assistant</span>
+            {canDraft && (
+              <button className="btn-link" onClick={draftNote} disabled={busy} title="Draft an incident note for the wiki from this conversation" aria-label="Draft an incident note"><FileText size={15} /></button>
+            )}
             <button className="btn-link" onClick={clear} title="Clear the conversation" aria-label="Clear the conversation"><Trash2 size={15} /></button>
             <button className="btn-link" onClick={() => setOpen(false)} title="Close" aria-label="Close"><X size={16} /></button>
           </header>
@@ -230,6 +272,7 @@ export default function AssistantWidget() {
           <div className="assistant-messages" ref={listRef}>
             {messages.length === 0 && (
               <div className="assistant-empty">
+                {status.avatar && <img className="assistant-empty-avatar" src={status.avatar} alt="" />}
                 <p className="muted">Ask about monitors, network devices, UPS, hypervisors, certificates, licences or recent alerts.</p>
                 <div className="assistant-suggestions">
                   {SUGGESTIONS.map((s) => <button key={s} className="assistant-chip" onClick={() => send(s)}>{s}</button>)}
@@ -237,13 +280,19 @@ export default function AssistantWidget() {
               </div>
             )}
             {messages.map((m, i) => (
-              <div key={i} className={`assistant-msg ${m.role}${m.error ? ' failed' : ''}`}>
+              <div key={i} className={`assistant-msg ${m.role}${m.error ? ' failed' : ''}${m.note ? ' note' : ''}`}>
+                {m.note && (
+                  <div className="assistant-note-head">
+                    <span>Incident note — paste it into BookStack</span>
+                    <button className="btn-link" onClick={() => copy(m.content, i)} title="Copy as Markdown" aria-label="Copy the note"><Copy size={14} /> {copied === i ? 'Copied' : 'Copy'}</button>
+                  </div>
+                )}
                 {m.role === 'assistant' && m.tools?.length > 0 && (
                   <div className="assistant-tools">
                     {[...new Set(m.tools)].map((t) => <span key={t} className="assistant-tool">{TOOL_LABELS[t] || t}</span>)}
                   </div>
                 )}
-                {m.role === 'assistant' ? (m.content ? <Markdown text={m.content} /> : null) : m.content.split('\n').map((l, j) => <Fragment key={j}>{j > 0 && <br />}{l}</Fragment>)}
+                {m.note ? <pre className="assistant-note">{m.content}</pre> : m.role === 'assistant' ? (m.content ? <Markdown text={m.content} /> : null) : m.content.split('\n').map((l, j) => <Fragment key={j}>{j > 0 && <br />}{l}</Fragment>)}
               </div>
             ))}
             {busy && activity && <div className="assistant-activity muted">{activity}…</div>}
