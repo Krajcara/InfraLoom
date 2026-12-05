@@ -47,6 +47,7 @@ const EVENT_TYPES = [
   { id: 'dmarc_secret_expiring', label: 'DMARC client secret expiring' },
   { id: 'patch_failed', label: 'Patch run failed' },
   { id: 'patch_reboot_required', label: 'Machine needs a restart after patching' },
+  { id: 'assistant_daily_report', label: 'Assistant: daily status report' },
 ];
 
 const CHANNEL_NAMES = ['app', 'telegram', 'slack', 'discord', 'ntfy', 'pushover', 'email'];

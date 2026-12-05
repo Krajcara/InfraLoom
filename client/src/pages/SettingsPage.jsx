@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import CablingSettingsCard from '../components/cabling/CablingSettingsCard';
 import DmarcSettingsCard from '../components/dmarc/DmarcSettingsCard';
 import DomainCheckSettingsCard from '../components/DomainCheckSettingsCard';
+import AssistantSettingsCard from '../components/AssistantSettingsCard';
 
 export default function SettingsPage() {
   const { user } = useAuth();
@@ -17,6 +18,7 @@ export default function SettingsPage() {
       {canEdit && <CablingSettingsCard />}
       {canEdit && <DomainCheckSettingsCard />}
       {canEdit && <DmarcSettingsCard />}
+      {canEdit && <AssistantSettingsCard />}
       {canEdit && <SmtpSection />}
       {canEdit && <NotificationsSection />}
       {canEdit && <NotificationRulesSection />}

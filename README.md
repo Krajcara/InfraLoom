@@ -279,8 +279,29 @@ back, and an amber banner on every page reminds you that alerts are muted.
 
 In-app bell with live toasts, plus Telegram, Slack, Discord, ntfy, Pushover and e-mail. Every event type
 (monitor down/up, SSL/licence/Entra expiry, new or offline network device, hypervisor unreachable, UPS on battery,
-low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching) can be switched per channel, with quiet hours, and muted per target by a
+low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching, the assistant's daily report) can be switched per channel, with quiet hours, and muted per target by a
 [maintenance window](#maintenance-windows).
+
+### Assistant
+
+Optional, off by default (**Settings → Assistant**). A chat button in the corner of every page and a daily status report,
+both answered by a language model on **your own [Ollama](https://ollama.com) server** — nothing goes to the cloud.
+
+- **Chat** for every signed-in user: "is everything OK?", "what happened last night?", "what expires this month?",
+  "how is atlas doing?". The model gets read-only tools over InfraLoom's data — overview of current problems, uptime
+  monitors and their history, routers/switches/access points, UPS, hypervisor nodes (live, with guests and storages of
+  one node), expiring SSL certificates, licences and Entra ID secrets, and recent alerts. Answers stream in as they are
+  written; every question is in the audit log (`assistant.chat`).
+- **Read-only by design:** no tool changes anything (no power actions, patching, edits or acknowledging), and no tool
+  returns passwords, API tokens or SNMP secrets. Tool results are passed to the model as data, never as instructions.
+- **Daily report** at a time you choose: a short plain-text summary (problems, what expires soon, alerts of the last
+  24 hours) sent through the notification channels as the event *Assistant: daily status report*. Quiet hours apply.
+  If Ollama cannot be reached, a plain report without the AI summary is sent instead, so the report never goes missing.
+- **Alerts stay deterministic:** "something is down" keeps coming from the normal notification rules; the model is never
+  in that path.
+- One model request runs at a time (small GPUs). Use a model with tool calling, e.g. `qwen3:4b-instruct`; a 4 GB GPU
+  handles it with an 8192-token context. If Ollama runs on another machine, start it with `OLLAMA_HOST=0.0.0.0:11434`
+  and allow only InfraLoom's address to reach that port.
 
 ### Status pages
 

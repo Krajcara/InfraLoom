@@ -5,6 +5,7 @@ import { api } from '../api';
 import NotificationBell from './NotificationBell';
 import TvPageLinks from './TvPageLinks';
 import MaintenanceBanner from './MaintenanceBanner';
+import AssistantWidget from './AssistantWidget';
 
 // Dashboard is always visible, ungrouped. Everything else lives in a
 // collapsible group — new modules from later phases just get added to the
@@ -174,6 +175,7 @@ export default function Layout() {
         <MaintenanceBanner />
         <Outlet />
       </main>
+      <AssistantWidget />
     </div>
   );
 }
