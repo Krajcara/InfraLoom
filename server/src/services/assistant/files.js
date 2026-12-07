@@ -229,7 +229,7 @@ function readText(id, max) {
   const f = fileRow(parseInt(id, 10));
   if (!f) return null;
   const truncated = f.content.length > max;
-  return { id: f.id, path: filePath(f), updated: String(f.updated_at || '').slice(0, 10), text: truncated ? f.content.slice(0, max) : f.content, ...(truncated ? { truncated: true } : {}) };
+  return { id: f.id, path: filePath(f), link: `/assistant-files?file=${f.id}`, updated: String(f.updated_at || '').slice(0, 10), text: truncated ? f.content.slice(0, max) : f.content, ...(truncated ? { truncated: true } : {}) };
 }
 
 // ── assistant tools ──

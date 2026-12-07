@@ -99,6 +99,9 @@ test('the assistant searches the files for every question and can read them; who
   const req = ai.log.filter((b) => b.tools).at(-1);
   const ctx = req.messages.find((m) => m.role === 'system' && m.content.startsWith('Found in your knowledge'));
   assert.ok(ctx); assert.match(ctx.content, /\[file \d+\] DNS\/conditional-forwarder\.md/); assert.match(ctx.content, /Select Conditional Forwarder/);
+  assert.match(ctx.content, /\[file \d+\] DNS\/conditional-forwarder\.md — \/assistant-files\?file=\d+/, 'files come with an in-app link');
+  assert.match(req.messages[0].content, /end with exactly one short line: "Source: \[title\]\(link\)"/);
+  assert.match(req.messages[0].content, /Never write file:\/\/ links/);
   assert.ok(req.tools.some((t) => t.function.name === 'read_file'));
   assert.match(req.messages[0].content, /text note files uploaded to InfraLoom/);
 

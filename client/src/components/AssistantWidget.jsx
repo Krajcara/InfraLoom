@@ -54,10 +54,11 @@ function saveChat(messages) {
 // ── a very small Markdown subset, rendered as React elements (never as HTML) ──
 
 const safeUrl = (u) => /^https?:\/\//i.test(u);
+const internalPath = (u) => /^\/(?!\/)[\w\-./?=&%#]*$/.test(u); // links inside InfraLoom, e.g. /assistant-files?file=12
 
 function inline(text) {
   const parts = [];
-  const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  const re = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^\s)]+\)|https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
   let last = 0;
   let m;
   while ((m = re.exec(text))) {
@@ -67,7 +68,9 @@ function inline(text) {
     else if (tok.startsWith('`')) parts.push(<code key={m.index}>{tok.slice(1, -1)}</code>);
     else if (tok.startsWith('[')) {
       const [, label, href] = /^\[([^\]]+)\]\((.+)\)$/.exec(tok);
-      parts.push(safeUrl(href) ? <a key={m.index} href={href} target="_blank" rel="noreferrer">{label}</a> : tok);
+      if (safeUrl(href)) parts.push(<a key={m.index} href={href} target="_blank" rel="noreferrer">{label}</a>);
+      else if (internalPath(href)) parts.push(<a key={m.index} href={href}>{label}</a>);
+      else parts.push(label); // anything else (file://, javascript: ...) is shown as plain text
     } else parts.push(<a key={m.index} href={tok} target="_blank" rel="noreferrer">{tok}</a>);
     last = m.index + tok.length;
   }
