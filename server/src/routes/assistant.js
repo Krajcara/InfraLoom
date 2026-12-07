@@ -15,7 +15,7 @@ const admin = requireRole('superadmin', 'admin');
 router.get('/status', (req, res) => {
   const s = assistant.getSettings();
   const av = avatar.info();
-  res.json({ enabled: s.enabled, name: s.name, avatar: av ? `/api/assistant/avatar?v=${av.version}` : null, knowledge: s.enabled && assistant.knowledge.allowedFor(req.user) });
+  res.json({ enabled: s.enabled, name: s.name, avatar: av ? `/api/assistant/avatar?v=${av.version}` : null, knowledge: s.enabled && assistant.toolsFor(req.user).some((t) => ['find_runbook', 'search_files'].includes(t.function.name)) });
 });
 
 // GET /api/assistant/avatar — the assistant's picture (every signed-in user)
@@ -83,6 +83,25 @@ router.post('/test', admin, async (req, res) => {
   const url = req.body?.ollama_url || s.ollama_url;
   const model = req.body?.model || s.model;
   res.json(await assistant.check(url, model));
+});
+
+// Notes the assistant remembers — administrators see, add and delete them
+router.get('/notes', admin, (req, res) => {
+  res.json({ notes: assistant.notes.list(), max: assistant.notes.MAX_NOTES });
+});
+router.post('/notes', admin, (req, res) => {
+  try {
+    const r = assistant.notes.add(req.body?.text, req.user);
+    if (r.duplicate) return res.status(409).json({ error: 'This is already remembered.' });
+    res.status(201).json(r);
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+router.delete('/notes/:id', admin, (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (!Number.isFinite(id) || !assistant.notes.remove(id, req.user)) return res.status(404).json({ error: 'Note not found' });
+  res.json({ ok: true });
 });
 
 // POST /api/assistant/kb-test — administrators: does the BookStack token work, and is the runbook shelf there?

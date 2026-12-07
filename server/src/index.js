@@ -105,6 +105,7 @@ app.use('/api/dmarc', require('./routes/dmarc'));
 app.use('/api/diagnostics', require('./routes/diagnostics'));
 app.use('/api/traffic', require('./routes/traffic'));
 app.use('/api/syslog', require('./routes/syslog'));
+app.use('/api/assistant/files', require('./routes/assistantFiles'));
 app.use('/api/assistant', require('./routes/assistant'));
 
 // ── Serve built frontend in production ──────────────────────────────────

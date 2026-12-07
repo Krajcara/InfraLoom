@@ -77,18 +77,21 @@ async function explain(batch) {
   // Explanations go to the administrators' channels, so they may use the wiki like an administrator.
   const system = { username: 'alerts', role: 'admin' };
   const tools = a.toolsFor(system);
-  const withKb = tools.length > require('./tools').DEFINITIONS.length;
+  const names = tools.map((t) => t.function.name);
+  const src = { wiki: names.includes('find_runbook'), files: names.includes('search_files') };
+  const withKb = src.wiki;
   const alerts = batch.slice(0, MAX_ALERTS_IN_ONE).map((b) => `- ${b.at.toLocaleTimeString('en-GB')} ${b.message}`).join('\n');
   const more = batch.length > MAX_ALERTS_IN_ONE ? `\n(and ${batch.length - MAX_ALERTS_IN_ONE} more alerts)` : '';
   const messages = [
     {
       role: 'system',
       content:
-        a.systemPrompt(s, system, withKb) +
+        a.systemPrompt(s, system, src) +
         '\n\nYou are writing a short follow-up message to alerts that were just sent to the administrator by chat or e-mail. ' +
         'Plain text only, no Markdown, at most 8 short lines. Say what failed and what is related right now (use the tools), ' +
         'the likely cause if the data shows it, and the first steps to check or fix it' +
         (withKb ? ' from the runbook (name the page and give its link).' : '.') +
+        ' Call recent_changes to see whether something changed just before (a restart, an update, a stopped guest) and mention it if so.' +
         ' If several alerts share one cause (one node, power, network), say so. Do not repeat the alerts word for word.',
     },
     { role: 'user', content: `Alerts:\n${alerts}${more}` },

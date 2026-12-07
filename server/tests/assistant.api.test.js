@@ -129,7 +129,7 @@ test('every tool runs on a real database without errors', async () => {
   await c.admin.post('/api/routers', { name: 'hEX', ip_address: '127.0.0.1', brand: 'mikrotik' });
   await new Promise((r) => setTimeout(r, 1500)); // let the monitor worker record a check or two
   const tools = ai.log.find((b) => b.tools)?.tools.map((t) => t.function.name);
-  assert.deepEqual(tools, ['get_overview', 'list_monitors', 'monitor_history', 'list_network_devices', 'list_ups', 'get_hypervisors', 'list_expiring', 'recent_events']);
+  assert.deepEqual(tools, ['get_overview', 'list_monitors', 'monitor_history', 'list_network_devices', 'list_ups', 'get_hypervisors', 'list_expiring', 'recent_changes', 'recent_events']);
   ai.state.toolArgs.monitor_history = { name: 'BookStack', hours: 2 };
   for (const t of tools) {
     const r = await chat(c.operator, ask(t));
@@ -164,4 +164,32 @@ test('the assistant picture: administrators upload PNG/JPEG/WebP, everyone signe
   assert.equal((await c.viewer.get(`${A}/status`)).body.avatar, null);
   const audit = JSON.stringify((await c.admin.get('/api/audit-log?limit=20')).body);
   assert.ok(audit.includes('assistant.avatar_update') && audit.includes('assistant.avatar_remove'));
+});
+
+test('notes: an administrator says "remember", the note is saved and every later question sees it; others cannot', async () => {
+  ai.state.toolArgs.remember_note = { text: 'Plex runs in LXC 301 on zeus.' };
+  const v = await chat(c.viewer, ask('remember that remember_note Plex runs in LXC 301 on zeus'));
+  assert.equal(v.events.filter((e) => e.type === 'tool').length, 0, 'viewers are not offered the tool');
+  assert.ok(!ai.log.at(-1).tools.some((t) => t.function.name === 'remember_note'));
+  await chat(c.admin, ask('what is remember_note?'));
+  assert.ok(!ai.log.filter((b) => b.tools).at(-1).tools.some((t) => t.function.name === 'remember_note'), 'not offered without an explicit request');
+  const r = await chat(c.admin, ask('Remember that remember_note Plex runs in LXC 301 on zeus'));
+  assert.deepEqual(r.events.filter((e) => e.type === 'tool').map((e) => e.name), ['remember_note']);
+  const list = (await c.admin.get(`${A}/notes`)).body;
+  assert.deepEqual(list.notes.map((n) => n.text), ['Plex runs in LXC 301 on zeus.']);
+  assert.equal(list.notes[0].created_by, 'admin');
+  await chat(c.viewer, ask('where is plex?'));
+  assert.match(ai.log.at(-1).messages[0].content, /Notes the administrator asked you to remember[\s\S]*Plex runs in LXC 301 on zeus\./);
+
+  assert.equal((await c.viewer.get(`${A}/notes`)).status, 403);
+  assert.equal((await c.operator.post(`${A}/notes`, { text: 'x' })).status, 403);
+  assert.equal((await c.admin.post(`${A}/notes`, { text: 'The UPS is in the hallway.' })).status, 201);
+  assert.equal((await c.admin.post(`${A}/notes`, { text: 'The UPS is in the hallway.' })).status, 409);
+  assert.equal((await c.admin.post(`${A}/notes`, { text: 'wifi password is abc' })).status, 400);
+  const id = (await c.admin.get(`${A}/notes`)).body.notes[0].id;
+  assert.equal((await c.admin.del(`${A}/notes/${id}`)).status, 200);
+  assert.equal((await c.admin.del(`${A}/notes/${id}`)).status, 404);
+  assert.deepEqual((await c.admin.get(`${A}/notes`)).body.notes.map((n) => n.text), ['The UPS is in the hallway.']);
+  const audit = JSON.stringify((await c.admin.get('/api/audit-log?limit=50')).body);
+  assert.ok(audit.includes('assistant.note_add') && audit.includes('assistant.note_delete'));
 });

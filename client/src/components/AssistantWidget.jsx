@@ -16,6 +16,11 @@ const TOOL_LABELS = {
   get_hypervisors: 'Asking the hypervisors',
   list_expiring: 'Checking what expires',
   recent_events: 'Reading recent alerts',
+  recent_changes: 'Checking what changed',
+  remember_note: 'Saving a note',
+  search_files: 'Searching your files',
+  knowledge_lookup: 'Looking in your notes',
+  read_file: 'Reading a file',
   find_runbook: 'Opening the runbook',
   search_knowledge: 'Searching the wiki',
   read_page: 'Reading a wiki page',
@@ -26,6 +31,7 @@ const SUGGESTIONS = [
   'What happened in the last 24 hours?',
   'What expires in the next 30 days?',
   'How are the hypervisors doing?',
+  'What changed in the last 24 hours?',
 ];
 
 function loadChat() {
@@ -261,7 +267,7 @@ export default function AssistantWidget() {
           <header className="assistant-head">
             {status.avatar ? <img className="assistant-head-avatar" src={status.avatar} alt="" /> : <Bot size={18} />}
             <strong>{status.name}</strong>
-            <span className="muted assistant-sub">read-only assistant{status.knowledge ? ' · reads your wiki' : ''}</span>
+            <span className="muted assistant-sub">read-only assistant{status.knowledge ? ' · reads your notes' : ''}</span>
             {canDraft && (
               <button className="btn-link" onClick={draftNote} disabled={busy} title="Draft an incident note for the wiki from this conversation" aria-label="Draft an incident note"><FileText size={15} /></button>
             )}

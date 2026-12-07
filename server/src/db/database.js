@@ -752,4 +752,33 @@ require('./traffic').migrate(db);
 // Firewall logs received as syslog (hourly summaries, security events).
 require('./syslog').migrate(db);
 
+// Assistant notes: short facts an administrator asked the assistant to remember.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS assistant_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    text       TEXT NOT NULL,
+    created_by TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Knowledge files the assistant may read: plain text notes sorted into folders.
+  CREATE TABLE IF NOT EXISTS kb_folders (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    name       TEXT NOT NULL,
+    parent_id  INTEGER REFERENCES kb_folders(id) ON DELETE RESTRICT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS kb_files (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder_id  INTEGER REFERENCES kb_folders(id) ON DELETE RESTRICT,
+    name       TEXT NOT NULL,
+    content    TEXT NOT NULL DEFAULT '',
+    created_by TEXT,
+    updated_by TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_kb_files_folder ON kb_files(folder_id);
+`);
+
 module.exports = db;

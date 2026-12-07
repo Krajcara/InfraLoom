@@ -28,12 +28,14 @@ function getRaw() {
 
 const isConfigured = (k = getRaw()) => !!(k.url && k.tokenId && k.tokenSecret);
 
-/** May this user use the knowledge tools? (configured, and the role is allowed by the access setting) */
+/** Does the access setting ("administrators only" / "every user") let this user use the knowledge base (wiki and files)? */
+function roleAllowed(user) {
+  return getRaw().access === 'all' || ['superadmin', 'admin'].includes(user?.role);
+}
+
+/** May this user use the wiki tools? (BookStack configured, and the role is allowed) */
 function allowedFor(user) {
-  const k = getRaw();
-  if (!isConfigured(k)) return false;
-  if (k.access === 'all') return true;
-  return ['superadmin', 'admin'].includes(user?.role);
+  return isConfigured(getRaw()) && roleAllowed(user);
 }
 
 async function bsGet(path, k = getRaw()) {
@@ -286,4 +288,4 @@ async function test(override = {}) {
   }
 }
 
-module.exports = { DEFINITIONS, HANDLERS, autoContext, allowedFor, isConfigured, publicSettings, saveSettings, test, _internal: { htmlToText, keywords } };
+module.exports = { DEFINITIONS, HANDLERS, autoContext, allowedFor, roleAllowed, isConfigured, publicSettings, saveSettings, test, _internal: { htmlToText, keywords } };

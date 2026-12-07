@@ -308,6 +308,19 @@ both answered by a language model on **your own [Ollama](https://ollama.com) ser
   runbook. Alerts close together are explained in one message, at most 10 an hour.
 - **Incident notes:** after a problem is solved in the chat, one click drafts a wiki page from the conversation (symptom,
   cause, fix, prevention; unknown parts marked TODO) to copy into BookStack. Nothing is written to BookStack by InfraLoom.
+- **Assistant files** (Admin → Assistant files): upload or write plain text notes (.txt, .md, .log, up to 256 KB) and sort
+  them into folders; edit, rename, move, download and delete them in the browser. They are stored in the database (so
+  they are in every backup), only administrators can see the page, and files containing passwords, tokens or keys are
+  refused on save. The assistant searches them (and the wiki) automatically for every question and can read them with
+  its tools; who may use them in the chat follows the knowledge base access setting.
+- **What changed:** a `recent_changes` tool merges InfraLoom's audit log (who changed what; details reduced to harmless
+  fields) with the Proxmox task history (guests started, stopped, created, deleted, migrated, backups — with who and
+  whether it failed), so the assistant can answer "what did I do yesterday?" and see whether something changed just
+  before a problem. Explanations after alerts use it too.
+- **Notes it remembers:** administrators say *"remember that …"* in the chat (or add a note in Settings → Assistant) and
+  the assistant knows that fact in every later conversation. The save tool is offered only to administrators and only
+  when their message asks to remember; notes that look like passwords or keys are refused; every note can be seen and
+  deleted in Settings, and adding or deleting one is in the audit log.
 - **Picture and name:** give the assistant its own name and picture (PNG, JPEG or WebP, up to 512 KB) in Settings → Assistant.
   The picture is kept in this installation's database, not in the code.
 - **Alerts stay deterministic:** "something is down" keeps coming from the normal notification rules; the model is never

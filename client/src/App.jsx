@@ -8,6 +8,7 @@ import DashboardPage from './pages/DashboardPage';
 import ProfilePage from './pages/ProfilePage';
 import UsersPage from './pages/UsersPage';
 import SettingsPage from './pages/SettingsPage';
+import AssistantFilesPage from './pages/AssistantFilesPage';
 import UpdatePage from './pages/UpdatePage';
 import BackupPage from './pages/BackupPage';
 import AuditLogPage from './pages/AuditLogPage';
@@ -112,6 +113,14 @@ export default function App() {
             element={
               <ProtectedRoute roles={['superadmin', 'admin']}>
                 <SettingsPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/assistant-files"
+            element={
+              <ProtectedRoute roles={['superadmin', 'admin']}>
+                <AssistantFilesPage />
               </ProtectedRoute>
             }
           />

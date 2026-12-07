@@ -347,6 +347,11 @@ async function powerAction(conn, node, type, vmid, action) {
   );
 }
 
+/** Recent tasks of the whole cluster (start/stop, backups, migrations ...). Needs Sys.Audit to see other users' tasks. */
+async function fetchClusterTasks(conn) {
+  return (await pveGet(conn.url, '/cluster/tasks', buildToken(conn))) || [];
+}
+
 module.exports = {
-  fetchNodesSummary, fetchNodeDetail, fetchStorages, listGuestsBasic, powerAction, buildToken,
+  fetchNodesSummary, fetchNodeDetail, fetchStorages, listGuestsBasic, powerAction, buildToken, fetchClusterTasks,
 };

@@ -96,9 +96,9 @@ test('search_knowledge covers the whole wiki and read_page shortens long pages',
 
 test('every question is looked up in the wiki first, so a small model answers from the user\'s own pages', async () => {
   const r = await chat(c.admin, 'for Technitium DNS how to Adding a new Conditional Forwarder zone?');
-  assert.equal(r.events.find((e) => e.type === 'tool')?.name, 'search_knowledge', 'the chat shows that the wiki was searched');
+  assert.equal(r.events.find((e) => e.type === 'tool')?.name, 'knowledge_lookup', 'the chat shows that the wiki was searched');
   const req = ai.log.filter((b) => b.tools).at(-1);
-  const ctx = req.messages.find((m) => m.role === 'system' && m.content.startsWith('Wiki pages found for this question'));
+  const ctx = req.messages.find((m) => m.role === 'system' && m.content.startsWith('Found in your knowledge for this question'));
   assert.ok(ctx, 'the found pages are given to the model');
   assert.match(ctx.content, /Adding a new Conditional Forwarder zone/);
   assert.match(ctx.content, /Select Conditional Forwarder/);
@@ -109,7 +109,7 @@ test('every question is looked up in the wiki first, so a small model answers fr
   assert.ok(/technitium/.test(q) && /forwarder/.test(q) && !/how%20to/.test(q), 'searches with keywords, not the whole sentence');
   // users without the wiki get no lookup
   await chat(c.viewer, 'for Technitium DNS how to Adding a new Conditional Forwarder zone?');
-  assert.ok(!ai.log.filter((b) => b.tools).at(-1).messages.some((m) => m.content?.startsWith?.('Wiki pages found')));
+  assert.ok(!ai.log.filter((b) => b.tools).at(-1).messages.some((m) => m.content?.startsWith?.('Found in your knowledge')));
 });
 
 test('BookStack being down or refusing the token is reported to the model, not crashed on', async () => {

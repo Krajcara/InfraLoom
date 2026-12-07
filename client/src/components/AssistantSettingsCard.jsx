@@ -16,10 +16,14 @@ export default function AssistantSettingsCard() {
   const [explaining, setExplaining] = useState(false);
   const [avatar, setAvatar] = useState(null);
   const [avMsg, setAvMsg] = useState(null);
+  const [notes, setNotes] = useState([]);
+  const [noteText, setNoteText] = useState('');
+  const [noteMsg, setNoteMsg] = useState(null);
 
   useEffect(() => {
     api.get('/assistant/settings').then(setS).catch(() => {});
     api.get('/assistant/status').then((st) => setAvatar(st.avatar)).catch(() => {});
+    api.get('/assistant/notes').then((r) => setNotes(r.notes)).catch(() => {});
   }, []);
   if (!s) return null;
 
@@ -57,6 +61,23 @@ export default function AssistantSettingsCard() {
   async function removeAvatar() {
     setAvMsg(null);
     try { await api.del('/assistant/avatar'); setAvatar(null); } catch (err) { setAvMsg({ type: 'error', text: err.message }); }
+  }
+
+  async function addNote() {
+    setNoteMsg(null);
+    try {
+      await api.post('/assistant/notes', { text: noteText });
+      setNoteText('');
+      setNotes((await api.get('/assistant/notes')).notes);
+    } catch (err) { setNoteMsg(err.message); }
+  }
+
+  async function deleteNote(id) {
+    setNoteMsg(null);
+    try {
+      await api.del(`/assistant/notes/${id}`);
+      setNotes(notes.filter((n) => n.id !== id));
+    } catch (err) { setNoteMsg(err.message); }
   }
 
   async function kbTest() {
@@ -159,6 +180,30 @@ export default function AssistantSettingsCard() {
           <button type="button" className="cab-btn-ghost" onClick={kbTest} disabled={kbTesting}>{kbTesting ? 'Testing...' : 'Test BookStack'}</button>
         </div>
         {kbMsg && <p className={kbMsg.type === 'error' ? 'error' : 'success'}>{kbMsg.text}</p>}
+
+        <h3 className="assistant-settings-h3">Notes the assistant remembers</h3>
+        <p className="muted">
+          Short facts about your setup that the assistant knows in every conversation. Administrators add them by saying
+          <em> "remember that …"</em> in the chat, or here. Every user's questions see the notes, so never put passwords or keys in them.
+        </p>
+        {notes.length > 0 ? (
+          <ul className="assistant-notes">
+            {notes.map((n) => (
+              <li key={n.id}>
+                <span>{n.text}</span>
+                <span className="muted assistant-note-meta">{n.created_by || '?'} · {String(n.created_at || '').slice(0, 10)}</span>
+                <button type="button" className="btn-link danger" onClick={() => deleteNote(n.id)} aria-label={`Delete note: ${n.text}`}>Delete</button>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="muted"><em>No notes yet.</em></p>}
+        <div className="form-row">
+          <label className="cab-grow">New note
+            <input value={noteText} onChange={(e) => setNoteText(e.target.value)} maxLength={300} placeholder="The MariaDB for Technitium runs in LXC 203 on atlas." aria-label="New note" />
+          </label>
+          <button type="button" className="cab-btn-ghost" onClick={addNote} disabled={!noteText.trim()}>Add note</button>
+        </div>
+        {noteMsg && <p className="error">{noteMsg}</p>}
 
         <h3 className="assistant-settings-h3">Explanations after alerts</h3>
         <div className="form-row">

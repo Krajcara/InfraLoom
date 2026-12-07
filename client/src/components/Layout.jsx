@@ -77,6 +77,7 @@ const NAV_GROUPS = [
       { to: '/users', label: 'Users', roles: ['superadmin', 'admin'] },
       { to: '/audit-log', label: 'Audit Log', roles: ['superadmin', 'admin'] },
       { to: '/settings', label: 'Settings', roles: ['superadmin', 'admin'] },
+      { to: '/assistant-files', label: 'Assistant files', roles: ['superadmin', 'admin'] },
       { to: '/update', label: 'Update', roles: ['superadmin', 'admin'] },
       { to: '/backup', label: 'Backup', roles: ['superadmin', 'admin'] },
     ],

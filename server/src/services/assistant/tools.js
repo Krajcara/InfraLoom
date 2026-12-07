@@ -339,6 +339,76 @@ function recentEvents({ hours, limit } = {}) {
   };
 }
 
+// What changed recently: InfraLoom's audit log plus the Proxmox task history, merged by time. Audit details are
+// reduced to a few harmless fields and anything that looks like a secret is dropped.
+const SAFE_DETAIL_KEYS = ['name', 'label', 'target', 'host', 'hostname', 'ip', 'ip_address', 'vmid', 'node', 'type', 'kind', 'enabled', 'status', 'model', 'version', 'title', 'vendor', 'domain', 'username', 'role', 'count'];
+const SECRETISH = /pass|secret|token|key|community|auth|cookie|session|otp|totp|hash/i;
+const NOISY_TASKS = new Set(['vncproxy', 'spiceproxy', 'vncshell', 'termproxy', 'vzshell', 'qmtermproxy']);
+const TASK_LABELS = {
+  qmstart: 'VM start', qmstop: 'VM stop', qmshutdown: 'VM shutdown', qmreboot: 'VM reboot', qmreset: 'VM reset', qmcreate: 'VM create',
+  qmdestroy: 'VM delete', qmigrate: 'VM migrate', qmclone: 'VM clone', qmconfig: 'VM config change', qmsnapshot: 'VM snapshot',
+  vzstart: 'container start', vzstop: 'container stop', vzshutdown: 'container shutdown', vzreboot: 'container reboot', vzcreate: 'container create',
+  vzdestroy: 'container delete', vzmigrate: 'container migrate', vzclone: 'container clone', vzsnapshot: 'container snapshot',
+  vzdump: 'backup', qmrestore: 'VM restore', vzrestore: 'container restore', startall: 'start all guests', stopall: 'stop all guests',
+  aptupdate: 'package list update', srvreload: 'service reload', srvrestart: 'service restart', imgcopy: 'disk copy', move_volume: 'disk move',
+};
+
+function safeDetails(raw) {
+  if (!raw) return '';
+  let d;
+  try { d = JSON.parse(raw); } catch { return ''; }
+  if (!d || typeof d !== 'object') return '';
+  const parts = [];
+  for (const k of SAFE_DETAIL_KEYS) {
+    if (!(k in d) || SECRETISH.test(k)) continue;
+    const v = d[k];
+    if (v == null || typeof v === 'object') continue;
+    parts.push(`${k}=${String(v).slice(0, 60)}`);
+  }
+  return parts.join(', ');
+}
+
+async function recentChanges({ hours, limit } = {}) {
+  const h = clampInt(hours, 1, 168, 24);
+  const n = clampInt(limit, 5, 60, 30);
+  const sinceMs = Date.now() - h * 3600000;
+  const since = new Date(sinceMs).toISOString().replace('T', ' ').slice(0, 19);
+  const items = [];
+
+  const audit = db
+    .prepare("SELECT username, action, entity_type, entity_id, details, created_at FROM audit_log WHERE created_at >= ? AND action NOT LIKE 'assistant.chat%' ORDER BY id DESC LIMIT 200")
+    .all(since);
+  for (const a of audit) {
+    const what = [a.entity_type, a.entity_id].filter(Boolean).join(' ');
+    const extra = safeDetails(a.details);
+    items.push({ t: parseUtc(a.created_at), text: `${a.username || 'system'}: ${a.action}${what ? ` (${what})` : ''}${extra ? ` — ${extra}` : ''}`, source: 'InfraLoom' });
+  }
+
+  const errors = [];
+  const pve = require('../../lib/proxmoxClient');
+  for (const conn of db.prepare("SELECT * FROM hypervisor_connections WHERE enabled = 1 AND type = 'proxmox'").all()) {
+    try {
+      for (const t of await pve.fetchClusterTasks(conn)) {
+        if (NOISY_TASKS.has(t.type) || !t.starttime || t.starttime * 1000 < sinceMs) continue;
+        const label = TASK_LABELS[t.type] || t.type;
+        const status = t.endtime ? (t.status === 'OK' ? 'OK' : `FAILED: ${String(t.status || '').slice(0, 80)}`) : 'running';
+        items.push({ t: t.starttime * 1000, text: `${t.node}: ${label}${t.id ? ` ${t.id}` : ''} by ${t.user || '?'} — ${status}`, source: `Proxmox ${conn.name}` });
+      }
+    } catch (err) {
+      errors.push(`${conn.name}: ${err.message}`);
+    }
+  }
+
+  items.sort((a, b) => b.t - a.t);
+  const fmt = (t) => new Date(t).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  return {
+    hours: h,
+    changes: items.length ? items.slice(0, n).map((i) => `${fmt(i.t)} [${i.source}] ${i.text}`) : 'none recorded',
+    ...(items.length > n ? { note: `${items.length - n} older changes not shown` } : {}),
+    ...(errors.length ? { unreachable: errors } : {}),
+  };
+}
+
 // ── definitions (Ollama / OpenAI function format) ───────────────────────────
 
 const fn = (name, description, properties = {}, required = []) => ({
@@ -375,6 +445,16 @@ const DEFINITIONS = [
   fn('list_expiring', 'SSL certificates, licences and Entra ID client secrets that expire within the given number of days.', {
     days: { type: 'integer', description: 'Days ahead, 1-365 (default 30)' },
   }),
+  fn(
+    'recent_changes',
+    'What changed recently: actions in InfraLoom (audit log: who changed what) and Proxmox tasks (VMs/containers started, stopped, ' +
+      'created, deleted, migrated, backups, with who and whether it failed). Use it for "what changed?", "what did I do yesterday?", ' +
+      'and to see if something changed just before a problem started.',
+    {
+      hours: { type: 'integer', description: 'How many hours back, 1-168 (default 24)' },
+      limit: { type: 'integer', description: 'Maximum number of changes, 5-60 (default 30)' },
+    }
+  ),
   fn('recent_events', 'Alerts and notifications InfraLoom recorded recently (monitor down/up, UPS, health alerts, new devices ...).', {
     hours: { type: 'integer', description: 'How many hours back, 1-168 (default 24)' },
     limit: { type: 'integer', description: 'Maximum number of events, 1-50 (default 25)' },
@@ -390,13 +470,14 @@ const HANDLERS = {
   get_hypervisors: hypervisors,
   list_expiring: expiring,
   recent_events: recentEvents,
+  recent_changes: recentChanges,
 };
 
 /** Runs one tool. Errors are returned to the model as data, never thrown. `allowed` is the list of tool names this
  * caller was offered — a tool the model was not given is refused even if it names one. */
-async function runTool(name, args, allowed) {
+async function runTool(name, args, allowed, extra = {}) {
   if (allowed && !allowed.includes(name)) return { error: `Tool not available: ${name}` };
-  const h = HANDLERS[name] || require('./knowledge').HANDLERS[name];
+  const h = extra[name] || HANDLERS[name] || require('./knowledge').HANDLERS[name] || require('./files').HANDLERS[name];
   if (!h) return { error: `Unknown tool: ${name}` };
   try {
     return await h(args && typeof args === 'object' ? args : {});
@@ -405,4 +486,4 @@ async function runTool(name, args, allowed) {
   }
 }
 
-module.exports = { DEFINITIONS, runTool, overview, expiring, recentEvents, _internal: { parseUtc, ago } };
+module.exports = { DEFINITIONS, runTool, overview, expiring, recentEvents, recentChanges, _internal: { parseUtc, ago } };
