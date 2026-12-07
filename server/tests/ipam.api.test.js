@@ -127,3 +127,23 @@ test('the assistant reads the register for everyone; only an administrator who a
   await chat(c.admin, 'add 192.168.0.1 propose_ip_change');
   assert.match(JSON.parse(ai.log.at(-1).messages.at(-1).content).error, /already registered for MikroTik hEX/);
 });
+
+test('an address in use but not registered (e.g. a Proxmox node) can be added through the assistant', async () => {
+  ai.state.toolArgs.check_ip = { ip: '192.168.0.2' };
+  await chat(c.admin, 'add 192.168.0.2, this is the hEX check_ip');
+  const req = ai.log.at(-1);
+  assert.match(req.messages[0].content, /call propose_ip_change in this answer/);
+  assert.doesNotMatch(req.messages[0].content, /All your tools are read-only\. You cannot/);
+  assert.ok(!req.messages.some((m) => m.role === 'system' && /Found in your knowledge/.test(m.content)), 'no knowledge lookup for a change');
+  const res = JSON.parse(req.messages.at(-1).content);
+  assert.equal(res.verdict, 'IN USE (not registered)');
+  assert.match(res.note, /adding it is correct/);
+
+  ai.state.toolArgs.propose_ip_change = { action: 'add', ip: '192.168.0.2', name: 'hEX ping', kind: 'device' };
+  const card = (await chat(c.admin, 'add 192.168.0.2, this is the hEX propose_ip_change')).find((e) => e.type === 'confirm');
+  assert.ok(card, 'a Confirm card is shown');
+  assert.match(card.warnings.join(' '), /fine if it is this same device/);
+
+  await chat(c.viewer, 'is 192.168.0.2 free? check_ip');
+  assert.match(ai.log.at(-1).messages[0].content, /All your tools are read-only/, 'a plain question keeps the read-only rule');
+});

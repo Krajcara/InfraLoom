@@ -7,7 +7,13 @@ const ipam = require('../ipam');
 const actions = require('./actions');
 
 function checkIp({ ip } = {}) {
-  try { return ipam.check(ip); } catch (err) { return { error: err.message }; }
+  try {
+    const r = ipam.check(ip);
+    if (r.verdict === 'IN USE (not registered)') {
+      r.note = 'Something already uses this address but it is not in the register yet. If the user is registering that same device, adding it is correct: call propose_ip_change with action "add".';
+    }
+    return r;
+  } catch (err) { return { error: err.message }; }
 }
 
 function findFree({ count } = {}) {
@@ -43,7 +49,7 @@ const READ_HANDLERS = { check_ip: checkIp, find_free_ips: findFree, list_ip_addr
 const PROPOSE = fn(
   'propose_ip_change',
   'Prepares a change of the IP register (add, update or remove an entry) for the user to approve. Nothing changes until the user clicks Confirm. ' +
-    'Use it when the user asks to reserve, assign, add, change or remove an address. Check the address with check_ip first when adding.',
+    'Use it when the user asks to reserve, assign, add, register, change or remove an address. An address that is IN USE but not registered can and should be added when the user says which device uses it (e.g. "add 192.168.0.20, this is the atlas node").',
   {
     action: { type: 'string', enum: ['add', 'update', 'remove'] },
     ip: { type: 'string', description: 'The IPv4 address' },
