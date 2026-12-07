@@ -14,7 +14,64 @@ class ActionError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
 }
 
-function prepareIpChange(args, user) {
+// A small model often puts "LXC 500" into the notes instead of the VMID field. The user's own words are the best
+// source, so the VMID and type are read from the message when the model left them out, notes that only repeat the
+// request are dropped, and the VMID is looked up in Proxmox (to fill in the node and catch a wrong number).
+const GUEST_RE = /\b(lxc|ct|container|kontejner|vm|vmid|qemu)\s*#?\s*(\d{3,9})\b/i;
+const FILLER = new Set(['on', 'for', 'na', 'za', 'node', 'nod', 'vmid', 'lxc', 'ct', 'container', 'kontejner', 'vm', 'qemu', 'add', 'reserve', 'ip', 'address', 'the', 'a', 'is', 'in', 'u']);
+
+function fromMessage(args, message) {
+  const out = { ...args };
+  const m = GUEST_RE.exec(String(message || ''));
+  if (m && (out.vmid === undefined || out.vmid === null || out.vmid === '')) out.vmid = Number(m[2]);
+  if (m && !out.kind) out.kind = /^(vm|qemu)$/i.test(m[1]) ? 'vm' : /^vmid$/i.test(m[1]) ? undefined : 'lxc';
+  if (out.notes) {
+    const known = new Set(
+      [out.ip, out.name, out.node, out.kind, out.vmid].filter((x) => x != null && x !== '').flatMap((x) => String(x).toLowerCase().split(/[\s,.;:()]+/))
+    );
+    const rest = String(out.notes).toLowerCase().split(/[\s,.;:()]+/).filter((w) => w && !known.has(w) && !FILLER.has(w));
+    if (!rest.length) delete out.notes; // the note only repeated the request
+  }
+  return out;
+}
+
+async function proxmoxGuest(vmid) {
+  const db2 = require('../../db/database');
+  const pve = require('../../lib/proxmoxClient');
+  for (const conn of db2.prepare("SELECT * FROM hypervisor_connections WHERE enabled = 1 AND type = 'proxmox'").all()) {
+    const nodes = await pve.fetchNodesSummary(conn);
+    for (const n of nodes.filter((x) => x.status === 'online')) {
+      const g = (await pve.listGuestsBasic(conn, n.node).catch(() => [])).find((x) => Number(x.vmid) === Number(vmid));
+      if (g) return { node: n.node, name: g.name, type: g.type };
+    }
+  }
+  return null;
+}
+
+async function prepareIpChange(rawArgs, user, { message } = {}) {
+  const args = fromMessage(rawArgs || {}, message);
+  const lookupWarnings = [];
+  if (args.vmid && String(args.action || '').toLowerCase() !== 'remove') {
+    try {
+      const hasPve = db.prepare("SELECT 1 FROM hypervisor_connections WHERE enabled = 1 AND type = 'proxmox'").get();
+      const g = hasPve ? await Promise.race([proxmoxGuest(args.vmid), new Promise((r) => setTimeout(() => r(undefined), 8000))]) : undefined;
+      if (g === null) lookupWarnings.push(`VMID ${args.vmid} was not found in Proxmox`);
+      if (g) {
+        if (!args.node) args.node = g.node;
+        else if (String(args.node).toLowerCase() !== g.node.toLowerCase()) lookupWarnings.push(`Proxmox has VMID ${args.vmid} on node ${g.node}, not ${args.node}`);
+        if (!args.kind) args.kind = g.type === 'lxc' ? 'lxc' : 'vm';
+        if (g.name && args.name && g.name.toLowerCase() !== String(args.name).toLowerCase()) lookupWarnings.push(`Proxmox calls VMID ${args.vmid} "${g.name}"`);
+      }
+    } catch {
+      // Proxmox unreachable: prepare the change anyway, from what the user said
+    }
+  }
+  const r = prepareIpChangeSync(args, user);
+  r.warnings.push(...lookupWarnings);
+  return r;
+}
+
+function prepareIpChangeSync(args, user) {
   const action = String(args.action || '').toLowerCase();
   if (!['add', 'update', 'remove'].includes(action)) throw new ActionError('action must be add, update or remove');
   const ip = ipam.normIp(args.ip);
@@ -27,7 +84,7 @@ function prepareIpChange(args, user) {
     if (existing) throw new ActionError(`${ip} is already registered for ${existing.name}. Use action "update" to change it.`);
     const v = ipam.validate({ ...args, ip });
     const c = ipam.check(ip);
-    if (c.also_seen) warnings.push(`${ip} looks in use: ${c.also_seen.join('; ')}`);
+    if (c.also_seen) warnings.push(`${ip} looks in use (fine if it is this same device): ${c.also_seen.join('; ')}`);
     if (String(c.range || '').startsWith('inside the DHCP')) warnings.push(`${ip} is inside the DHCP pool`);
     if (c.special) warnings.push(`${ip} is the ${c.special}`);
     payload = { action, values: v };

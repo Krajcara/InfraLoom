@@ -112,6 +112,14 @@ test('the assistant reads the register for everyone; only an administrator who a
   assert.equal((await post(c.admin, `/api/assistant/actions/${rm.id}/confirm`)).status, 409, 'cancelled stays cancelled');
   assert.equal((await c.viewer.get(`${I}/check/192.168.0.17`)).body.verdict, 'TAKEN (registered)');
 
+  // what a small model really did: VMID left out, the request repeated in the notes
+  ai.state.toolArgs.propose_ip_change = { action: 'add', ip: '192.168.0.18', name: 'AI', kind: 'lxc', node: 'ares', notes: 'AI on Ares, lxc 500' };
+  const fixed = (await chat(c.admin, 'add 192.168.0.18 for AI on Ares, lxc 500 propose_ip_change')).find((e) => e.type === 'confirm');
+  assert.equal(fixed.summary, 'Add 192.168.0.18 → AI (lxc, node ares, VMID 500)', 'VMID taken from the user\'s words, the repeated note dropped');
+  ai.state.toolArgs.propose_ip_change = { action: 'add', ip: '192.168.0.19', name: 'win', notes: 'test machine for updates' };
+  const vm = (await chat(c.admin, 'reserve 192.168.0.19 for win, VM 600 propose_ip_change')).find((e) => e.type === 'confirm');
+  assert.equal(vm.summary, 'Add 192.168.0.19 → win (vm, VMID 600) — test machine for updates', 'a real note stays');
+
   ai.state.toolArgs.propose_ip_change = { action: 'add', ip: '192.168.0.150', name: 'printer' };
   const warn = (await chat(c.admin, 'add 192.168.0.150 for the printer propose_ip_change')).find((e) => e.type === 'confirm');
   assert.match(warn.warnings[0], /inside the DHCP pool/);

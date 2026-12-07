@@ -53,3 +53,22 @@ test('import from Proxmox offers guests with a known address in your networks, a
     pve.fetchNodesSummary = orig.s; pve.fetchNodeDetail = orig.d;
   }
 });
+
+test('a change prepared by the assistant takes the node and type from Proxmox and warns about a wrong node or name', async () => {
+  const actions = require('../src/services/assistant/actions');
+  const orig = { s: pve.fetchNodesSummary, g: pve.listGuestsBasic };
+  pve.fetchNodesSummary = async () => [{ node: 'atlas', status: 'online' }, { node: 'ares', status: 'online' }];
+  pve.listGuestsBasic = async (conn, node) => (node === 'ares' ? [{ vmid: 501, name: 'technitium2', type: 'lxc', status: 'running' }] : []);
+  try {
+    const user = { id: 1, username: 'admin', role: 'superadmin' };
+    const a = await actions.prepareIpChange({ action: 'add', ip: '192.168.0.21', name: 'technitium2' }, user, { message: 'reserve 192.168.0.21 for technitium2, CT 501' });
+    assert.equal(a.summary, 'Add 192.168.0.21 → technitium2 (lxc, node ares, VMID 501)');
+    const b = await actions.prepareIpChange({ action: 'add', ip: '192.168.0.22', name: 'dns2', node: 'zeus', vmid: 501 }, user, { message: 'x' });
+    assert.ok(b.warnings.some((w) => /VMID 501 on node ares, not zeus/.test(w)));
+    assert.ok(b.warnings.some((w) => /Proxmox calls VMID 501 "technitium2"/.test(w)));
+    const c = await actions.prepareIpChange({ action: 'add', ip: '192.168.0.23', name: 'ghost', vmid: 999 }, user, { message: 'x' });
+    assert.ok(c.warnings.some((w) => /VMID 999 was not found in Proxmox/.test(w)));
+  } finally {
+    pve.fetchNodesSummary = orig.s; pve.listGuestsBasic = orig.g;
+  }
+});

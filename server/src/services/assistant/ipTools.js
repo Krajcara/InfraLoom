@@ -50,8 +50,8 @@ const PROPOSE = fn(
     name: { type: 'string', description: 'What uses the address, e.g. technitium2 or MikroTik hEX' },
     kind: { type: 'string', enum: ipam.KINDS, description: 'device, vm, lxc, service or reserved' },
     node: { type: 'string', description: 'Proxmox node for a VM or container, e.g. ares' },
-    vmid: { type: 'integer', description: 'VMID for a VM or container, e.g. 501' },
-    notes: { type: 'string', description: 'Optional short note' },
+    vmid: { type: 'integer', description: 'VMID of the VM or container: the number after "LXC", "CT" or "VM" (e.g. "LXC 501" → 501). Put it here, never in notes.' },
+    notes: { type: 'string', description: 'Only extra information the user explicitly gave that fits no other field. Leave empty otherwise; never repeat the IP, name, node or VMID here.' },
   },
   ['action', 'ip']
 );
@@ -64,9 +64,9 @@ function proposeToolFor(user, lastMessage, onEvent) {
   if (!['superadmin', 'admin'].includes(user?.role) || !CHANGE_RE.test(String(lastMessage || ''))) return null;
   return {
     definition: PROPOSE,
-    handler: (args) => {
+    handler: async (args) => {
       try {
-        const a = actions.prepareIpChange(args || {}, user);
+        const a = await actions.prepareIpChange(args || {}, user, { message: lastMessage });
         onEvent({ type: 'confirm', id: a.id, summary: a.summary, warnings: a.warnings });
         return { prepared: true, summary: a.summary, ...(a.warnings.length ? { warnings: a.warnings } : {}), note: 'Nothing is saved yet. Tell the user in one sentence to click Confirm under your answer (mention any warning).' };
       } catch (err) {
