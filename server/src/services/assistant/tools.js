@@ -477,7 +477,7 @@ const HANDLERS = {
  * caller was offered — a tool the model was not given is refused even if it names one. */
 async function runTool(name, args, allowed, extra = {}) {
   if (allowed && !allowed.includes(name)) return { error: `Tool not available: ${name}` };
-  const h = extra[name] || HANDLERS[name] || require('./knowledge').HANDLERS[name] || require('./files').HANDLERS[name];
+  const h = extra[name] || HANDLERS[name] || require('./knowledge').HANDLERS[name] || require('./files').HANDLERS[name] || require('./ipTools').READ_HANDLERS[name];
   if (!h) return { error: `Unknown tool: ${name}` };
   try {
     return await h(args && typeof args === 'object' ? args : {});

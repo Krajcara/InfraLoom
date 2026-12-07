@@ -45,6 +45,7 @@ const NAV_GROUPS = [
     items: [
       { to: '/hypervisors', label: 'Hypervisors' },
       { to: '/network-scanner', label: 'Network Scanner' },
+      { to: '/ip-addresses', label: 'IP addresses' },
       { to: '/patch-management', label: 'Patch Management' },
       { to: '/maintenance', label: 'Maintenance' },
       { to: '/ssh', label: 'SSH', roles: ['superadmin', 'admin'] },

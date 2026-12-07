@@ -3132,3 +3132,22 @@ a.cab-btn:hover { background: #1f57d6; }
 .kbf-editor { margin-top: 16px; border-top: 1px solid #2a2e38; padding-top: 14px; }
 .kbf-editor .btn-link { display: inline-flex; align-items: center; gap: 4px; }
 .kbf-text { width: 100%; min-height: 380px; resize: vertical; background: #0f1115; color: #e6e6e6; border: 1px solid #2a2e38; border-radius: 6px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; box-sizing: border-box; }
+.assistant-action { margin-top: 8px; border: 1px solid #2b6cff; border-radius: 8px; padding: 8px 10px; background: #14171d; }
+.assistant-action.done { border-color: #2e7d4f; }
+.assistant-action.failed { border-color: #7a2e2e; }
+.assistant-action.cancelled { border-color: #2a2e38; opacity: 0.8; }
+.assistant-action-summary { font-weight: 600; font-size: 13px; }
+.assistant-action-warning { color: #f0b429; font-size: 12px; margin-top: 4px; }
+.assistant-action-buttons { display: flex; gap: 8px; margin-top: 8px; }
+.assistant-action-buttons button { padding: 5px 12px; font-size: 13px; }
+.assistant-action-result { margin-top: 6px; font-size: 13px; color: #9aa4b2; }
+.assistant-action.done .assistant-action-result { color: #6fcf97; }
+.assistant-action.failed .assistant-action-result { color: #ffb4b4; }
+
+/* ── IP addresses ── */
+.ipam-check ul { margin: 4px 0 8px; padding-left: 18px; font-size: 14px; }
+.ipam-free { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ipam-import { border: 1px solid #2a2e38; border-radius: 8px; padding: 10px; margin: 10px 0; }
+.ipam-table input, .ipam-table select { width: 100%; min-width: 60px; box-sizing: border-box; }
+.ipam-add { margin-top: 12px; border-top: 1px solid #2a2e38; padding-top: 8px; }
+.ipam-netform { margin-top: 10px; }

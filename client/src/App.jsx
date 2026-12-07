@@ -9,6 +9,7 @@ import ProfilePage from './pages/ProfilePage';
 import UsersPage from './pages/UsersPage';
 import SettingsPage from './pages/SettingsPage';
 import AssistantFilesPage from './pages/AssistantFilesPage';
+import IpAddressesPage from './pages/IpAddressesPage';
 import UpdatePage from './pages/UpdatePage';
 import BackupPage from './pages/BackupPage';
 import AuditLogPage from './pages/AuditLogPage';
@@ -116,6 +117,7 @@ export default function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="/ip-addresses" element={<IpAddressesPage />} />
           <Route
             path="/assistant-files"
             element={

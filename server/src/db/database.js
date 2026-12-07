@@ -779,6 +779,48 @@ db.exec(`
     updated_at TEXT DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS idx_kb_files_folder ON kb_files(folder_id);
+
+  -- Assistant actions waiting for the user's Confirm/Cancel in the chat.
+  CREATE TABLE IF NOT EXISTS assistant_actions (
+    id         TEXT PRIMARY KEY,
+    user_id    INTEGER,
+    username   TEXT,
+    kind       TEXT NOT NULL,
+    payload    TEXT NOT NULL,
+    summary    TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'pending', -- pending | done | cancelled | failed
+    result     TEXT,
+    created_at TEXT DEFAULT (datetime('now'))
+  );
+`);
+
+// IP address register: networks (with DHCP pool and static range) and which address belongs to what.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ip_networks (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    cidr         TEXT NOT NULL UNIQUE,
+    name         TEXT,
+    gateway      TEXT,
+    dhcp_start   TEXT,
+    dhcp_end     TEXT,
+    static_start TEXT,
+    static_end   TEXT,
+    created_at   TEXT DEFAULT (datetime('now'))
+  );
+  CREATE TABLE IF NOT EXISTS ip_addresses (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    ip         TEXT NOT NULL UNIQUE,
+    name       TEXT NOT NULL,
+    kind       TEXT NOT NULL DEFAULT 'device',
+    node       TEXT,
+    vmid       INTEGER,
+    mac        TEXT,
+    notes      TEXT,
+    created_by TEXT,
+    updated_by TEXT,
+    created_at TEXT DEFAULT (datetime('now')),
+    updated_at TEXT DEFAULT (datetime('now'))
+  );
 `);
 
 module.exports = db;

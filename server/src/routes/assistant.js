@@ -104,6 +104,22 @@ router.delete('/notes/:id', admin, (req, res) => {
   res.json({ ok: true });
 });
 
+// Confirm / Cancel a change the assistant prepared (only the user who asked, within 15 minutes)
+router.post('/actions/:id/confirm', (req, res) => {
+  try {
+    res.json(require('../services/assistant/actions').confirm(req.params.id, req.user, req.ip));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+router.post('/actions/:id/cancel', (req, res) => {
+  try {
+    res.json(require('../services/assistant/actions').cancel(req.params.id, req.user));
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
 // POST /api/assistant/kb-test — administrators: does the BookStack token work, and is the runbook shelf there?
 router.post('/kb-test', admin, async (req, res) => {
   res.json(await assistant.knowledge.test(req.body || {}));

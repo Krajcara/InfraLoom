@@ -129,8 +129,9 @@ test('every tool runs on a real database without errors', async () => {
   await c.admin.post('/api/routers', { name: 'hEX', ip_address: '127.0.0.1', brand: 'mikrotik' });
   await new Promise((r) => setTimeout(r, 1500)); // let the monitor worker record a check or two
   const tools = ai.log.find((b) => b.tools)?.tools.map((t) => t.function.name);
-  assert.deepEqual(tools, ['get_overview', 'list_monitors', 'monitor_history', 'list_network_devices', 'list_ups', 'get_hypervisors', 'list_expiring', 'recent_changes', 'recent_events']);
+  assert.deepEqual(tools, ['get_overview', 'list_monitors', 'monitor_history', 'list_network_devices', 'list_ups', 'get_hypervisors', 'list_expiring', 'recent_changes', 'recent_events', 'check_ip', 'find_free_ips', 'list_ip_addresses']);
   ai.state.toolArgs.monitor_history = { name: 'BookStack', hours: 2 };
+  ai.state.toolArgs.check_ip = { ip: '192.168.0.17' };
   for (const t of tools) {
     const r = await chat(c.operator, ask(t));
     const result = JSON.parse(ai.log.at(-1).messages.at(-1).content);

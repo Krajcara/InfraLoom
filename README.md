@@ -329,6 +329,22 @@ both answered by a language model on **your own [Ollama](https://ollama.com) ser
   handles it with an 8192-token context. If Ollama runs on another machine, start it with `OLLAMA_HOST=0.0.0.0:11434`
   and allow only InfraLoom's address to reach that port.
 
+### IP addresses
+
+**Infrastructure → IP addresses** keeps a register of which address belongs to what (device, VM, container, service or
+reserved — with node, VMID, MAC and notes), per network, with the network's gateway, **DHCP pool** and **static range**.
+
+- **Check an address:** "free" is decided against the register *and* everything InfraLoom already knows — the network
+  scanner (last 30 days), routers, switches, access points, monitors and hypervisor connections — and an address in the
+  DHCP pool is never offered as free for static use.
+- **Free addresses** are suggested from the static range (or anywhere outside the DHCP pool).
+- **Import from Proxmox:** containers with a static `ip=` on `net0` and VMs with the QEMU guest agent are offered for import.
+- **Export** as a plain-text *IP Table* or CSV. Everyone signed in can look; operators and administrators can change.
+- **With the assistant:** everyone can ask "is 192.168.0.17 free?" or "give me a free address". An administrator can say
+  "reserve 192.168.0.17 for technitium2 on ares, LXC 501": the assistant only *prepares* the change and shows it as a card
+  with **Confirm / Cancel**; nothing is saved until the same user confirms within 15 minutes, and the change is in the
+  audit log marked as made through the assistant.
+
 ### Status pages
 
 Public, no login required:

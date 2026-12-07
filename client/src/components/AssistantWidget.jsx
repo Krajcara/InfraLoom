@@ -20,6 +20,10 @@ const TOOL_LABELS = {
   remember_note: 'Saving a note',
   search_files: 'Searching your files',
   knowledge_lookup: 'Looking in your notes',
+  check_ip: 'Checking the address',
+  find_free_ips: 'Looking for free addresses',
+  list_ip_addresses: 'Reading the IP register',
+  propose_ip_change: 'Preparing the change',
   read_file: 'Reading a file',
   find_runbook: 'Opening the runbook',
   search_knowledge: 'Searching the wiki',
@@ -189,6 +193,8 @@ export default function AssistantWidget() {
         } else if (e.type === 'tool') {
           setActivity(TOOL_LABELS[e.name] || `Using ${e.name}`);
           patchLast((m) => ({ ...m, tools: [...(m.tools || []), e.name] }));
+        } else if (e.type === 'confirm') {
+          patchLast((m) => ({ ...m, actions: [...(m.actions || []), { id: e.id, summary: e.summary, warnings: e.warnings || [], status: 'pending' }] }));
         } else if (e.type === 'error') {
           throw new Error(e.error);
         }
@@ -211,6 +217,18 @@ export default function AssistantWidget() {
       setBusy(false);
       setActivity(null);
       abortRef.current = null;
+    }
+  }
+
+  async function decide(msgIndex, actionId, verb) {
+    const setStatus = (patch) =>
+      setMessages((prev) => prev.map((m, i) => (i !== msgIndex ? m : { ...m, actions: m.actions.map((a) => (a.id === actionId ? { ...a, ...patch } : a)) })));
+    setStatus({ status: 'working' });
+    try {
+      const r = await api.post(`/assistant/actions/${actionId}/${verb}`, {});
+      setStatus({ status: r.status, result: r.result || (r.status === 'cancelled' ? 'Cancelled — nothing was changed.' : '') });
+    } catch (err) {
+      setStatus({ status: 'failed', result: err.message });
     }
   }
 
@@ -302,6 +320,20 @@ export default function AssistantWidget() {
                   </div>
                 )}
                 {m.note ? <pre className="assistant-note">{m.content}</pre> : m.role === 'assistant' ? (m.content ? <Markdown text={m.content} /> : null) : m.content.split('\n').map((l, j) => <Fragment key={j}>{j > 0 && <br />}{l}</Fragment>)}
+                {m.actions?.map((a) => (
+                  <div key={a.id} className={`assistant-action ${a.status}`}>
+                    <div className="assistant-action-summary">{a.summary}</div>
+                    {a.warnings?.map((w) => <div key={w} className="assistant-action-warning">⚠ {w}</div>)}
+                    {a.status === 'pending' || a.status === 'working' ? (
+                      <div className="assistant-action-buttons">
+                        <button type="button" onClick={() => decide(i, a.id, 'confirm')} disabled={a.status === 'working'}>Confirm</button>
+                        <button type="button" className="cab-btn-ghost" onClick={() => decide(i, a.id, 'cancel')} disabled={a.status === 'working'}>Cancel</button>
+                      </div>
+                    ) : (
+                      <div className="assistant-action-result">{a.status === 'done' ? '✓ ' : a.status === 'failed' ? '✗ ' : ''}{a.result}</div>
+                    )}
+                  </div>
+                ))}
               </div>
             ))}
             {busy && activity && <div className="assistant-activity muted">{activity}…</div>}
