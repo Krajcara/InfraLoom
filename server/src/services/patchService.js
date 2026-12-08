@@ -2,6 +2,9 @@
 
 const db = require('../db/database');
 const inspect = require('../lib/patchInspect');
+const { PARSERS } = require('../lib/patchParse');
+const { resolveSelection, linuxApplyCommand } = require('../lib/patchSelect');
+const windowsUpdate = require('../lib/windowsUpdate');
 const { runDetached } = require('../lib/detachedRun');
 const { diagnose } = require('../lib/patchDiagnosis');
 const { execInVM, getOsInfo } = require('../lib/qemuExec');
@@ -126,153 +129,33 @@ async function detectOsFamily(conn, guestType, node, vmid, hintOs) {
 }
 
 const DRY_RUN_COMMANDS = {
-  debian: 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq 2>&1; apt-get -s upgrade 2>&1',
+  // --with-new-pkgs: also list (and later install) the NEW packages an upgrade needs, such as a new kernel. Debug::NoLocking lets the
+  // simulation run while another apt holds the lock.
+  debian: 'export DEBIAN_FRONTEND=noninteractive; apt-get update -qq 2>&1; apt-get -s -o Debug::NoLocking=1 upgrade --with-new-pkgs 2>&1',
   rhel: '(command -v dnf >/dev/null && dnf check-update || yum check-update) 2>&1; true',
   alpine: 'apk update -q 2>&1; apk upgrade --simulate 2>&1',
-  windows: `
-$ErrorActionPreference = 'Stop'
-try {
-  $session = New-Object -ComObject Microsoft.Update.Session
-  $searcher = $session.CreateUpdateSearcher()
-  $searcher.Online = $true
-  $searcher.ServerSelection = 2
-  Write-Output "Searching for updates (online, direct to Windows Update)..."
-  $result = $searcher.Search("IsInstalled=0 and Type='Software'")
-  Write-Output "SearchComplete. ResultCode=$($result.ResultCode) UpdatesFound=$($result.Updates.Count)"
-  foreach ($u in $result.Updates) {
-    $kb = if ($u.KBArticleIDs.Count -gt 0) { "KB$($u.KBArticleIDs[0])" } else { 'N/A' }
-    Write-Output "$kb|$($u.Title)"
-  }
-} catch {
-  Write-Output "___SEARCH_FAILED___ $($_.Exception.Message)"
-}
-`.trim(),
+  windows: windowsUpdate.CHECK_SCRIPT,
 };
 
-// Debian/Ubuntu install. The command runs with no terminal (guest agent / pct exec / SSH),
-// which matters twice:
-//  - If an upgrade asks "keep your config file or the maintainer's?", nobody can answer, dpkg
-//    aborts mid-upgrade and leaves packages half-configured — after that EVERY apt run fails with
-//    "E: dpkg was interrupted, you must manually run 'dpkg --configure -a'". --force-confdef /
-//    --force-confold let dpkg answer by itself (existing config is kept).
-//  - If an earlier run already left dpkg in that state, repair it first — exactly what that error
-//    message tells you to do by hand — instead of failing again. The step is announced in the output.
-// One line of plain POSIX sh with no single quotes: it is wrapped differently by each transport.
-const DEBIAN_UPGRADE = [
-  'export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a',
-  // DPkg::Lock::Timeout: apt waits for the dpkg lock (up to 2 min) instead of failing the moment something else holds it —
-  // covers the race between InfraLoom's own check and the start of apt. (apt-get update uses another lock, see waitForPackageManagers.)
-  'O="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold -o DPkg::Lock::Timeout=120"',
-  // apt refuses to run when dpkg left a journal in /var/lib/dpkg/updates (the exact "dpkg was
-  // interrupted" error); half-configured packages (dpkg --audit) are the other flavour of the same problem.
-  'if [ -n "$(dpkg --audit 2>/dev/null)" ] || ls /var/lib/dpkg/updates 2>/dev/null | grep -q "^[0-9][0-9]*$"',
-  'then echo "[InfraLoom] dpkg was left half-configured by an interrupted run - repairing it first (dpkg --configure -a)"',
-  'dpkg --force-confdef --force-confold --configure -a 2>&1 && apt-get -y -f $O install 2>&1 || { echo "___EXIT_$?___"; exit 1; }',
-  'fi',
-  'apt-get update -qq 2>&1',
-  'apt-get -y $O upgrade 2>&1',
-  'echo "___EXIT_$?___"',
-].join('; ');
-
-const APPLY_COMMANDS = {
-  debian: DEBIAN_UPGRADE,
-  rhel: '(command -v dnf >/dev/null && dnf -y upgrade || yum -y upgrade) 2>&1; echo "___EXIT_$?___"',
-  alpine: 'apk update -q 2>&1; apk upgrade 2>&1; echo "___EXIT_$?___"',
-  windows: `
-$ErrorActionPreference = 'Stop'
-try {
-  $session = New-Object -ComObject Microsoft.Update.Session
-  $searcher = $session.CreateUpdateSearcher()
-  $searcher.Online = $true
-  $searcher.ServerSelection = 2
-  $result = $searcher.Search("IsInstalled=0 and Type='Software'")
-  if ($result.Updates.Count -eq 0) { Write-Output 'No updates to install'; Write-Output '___EXIT_0___'; exit }
-  $toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
-  foreach ($u in $result.Updates) {
-    if (-not $u.EulaAccepted) { $u.AcceptEula() | Out-Null }
-    $toInstall.Add($u) | Out-Null
-    Write-Output "Queued: $($u.Title)"
-  }
-  $downloader = $session.CreateUpdateDownloader()
-  $downloader.Updates = $toInstall
-  Write-Output 'Downloading updates...'
-  $downloadResult = $downloader.Download()
-  Write-Output "Download result code: $($downloadResult.ResultCode)"
-  $installer = $session.CreateUpdateInstaller()
-  $installer.Updates = $toInstall
-  Write-Output 'Installing updates...'
-  $installResult = $installer.Install()
-  Write-Output "Install result code: $($installResult.ResultCode)"
-  if ($installResult.RebootRequired) { Write-Output 'REBOOT REQUIRED to finish installing updates.' }
-  $exitCode = if ($installResult.ResultCode -eq 2) { 0 } else { 1 }
-  Write-Output "___EXIT_\${exitCode}___"
-} catch {
-  Write-Output "ERROR: $($_.Exception.Message)"
-  Write-Output "___EXIT_1___"
-}
-`.trim(),
-};
-
-function parseDebianDryRun(output) {
-  // apt-get -s upgrade prints lines like: Inst pkgname [old-ver] (new-ver repo [arch])
-  const packages = [];
-  const re = /^Inst\s+(\S+)\s+\[([^\]]*)\]\s+\(([^\s]+)/gm;
-  let m;
-  while ((m = re.exec(output))) {
-    packages.push({ name: m[1], current_version: m[2] || null, new_version: m[3] });
-  }
-  return packages;
-}
-
-function parseRhelDryRun(output) {
-  // dnf/yum check-update prints "name.arch  version  repo" lines after a blank-line header
-  const packages = [];
-  const lines = output.split('\n');
-  for (const line of lines) {
-    const m = line.match(/^(\S+)\.(\S+)\s+(\S+)\s+(\S+)\s*$/);
-    if (m && !line.startsWith('Last metadata') && !line.startsWith('Obsoleting')) {
-      packages.push({ name: m[1], current_version: null, new_version: m[3] });
-    }
-  }
-  return packages;
-}
-
-function parseWindowsDryRun(output) {
-  // Our own dry-run script prints one "KBxxxxxxx|Title" line per update.
-  const packages = [];
-  for (const line of output.split('\n')) {
-    const m = line.match(/^(KB\d+|N\/A)\|(.+)$/);
-    if (m) packages.push({ name: m[2].trim(), current_version: null, new_version: m[1] });
-  }
-  return packages;
-}
-
-function parseAlpineDryRun(output) {
-  // apk upgrade --simulate prints lines like: (1/3) Upgrading pkgname (oldver -> newver)
-  const packages = [];
-  const re = /^(?:\(\d+\/\d+\)\s+)?Upgrading\s+(\S+)\s+\(([^\s]+)\s*->\s*([^)\s]+)\)/gm;
-  let m;
-  while ((m = re.exec(output))) {
-    packages.push({ name: m[1], current_version: m[2], new_version: m[3] });
-  }
-  return packages;
-}
+// The install commands are built per run (they depend on what was selected): see lib/patchSelect.js for Linux and
+// lib/windowsUpdate.js for Windows.
 
 /** Runs the dry-run simulation and stores a patch_runs row in
  * 'awaiting_approval' with the package snapshot. Never mutates the guest. */
-async function runDryRun({ connectionId, conn, node, guestType, vmid, vmName, guestHost, hintOs, triggeredBy }) {
-  const osFamily = await detectOsFamily(conn, guestType, node, vmid, hintOs);
+async function runDryRun({ connectionId, conn, node, guestType, vmid, vmName, guestHost, hintOs, triggeredBy }, deps = {}) {
+  // deps.exec / deps.osFamily let a test run the whole check against a fake machine; in production both come from the real transport.
+  const run = deps.exec || ((command, opts) => execFor(conn, guestType, node, vmid, command, opts));
+  const osFamily = deps.osFamily || await detectOsFamily(conn, guestType, node, vmid, hintOs);
 
   const cmd = DRY_RUN_COMMANDS[osFamily];
-  const r = await execFor(conn, guestType, node, vmid, cmd, { timeoutMs: osFamily === 'windows' ? 240000 : 120000, osFamily, guestHost });
+  const r = await run(cmd, { timeoutMs: osFamily === 'windows' ? 240000 : 120000, osFamily, guestHost });
 
   if (osFamily === 'windows' && r.stdout.includes('___SEARCH_FAILED___')) {
     const m = r.stdout.match(/___SEARCH_FAILED___\s*(.*)/);
     throw new Error(`Windows Update search failed inside the guest: ${(m?.[1] || 'unknown error').trim().slice(0, 300)}`);
   }
 
-  const parsers = { debian: parseDebianDryRun, rhel: parseRhelDryRun, alpine: parseAlpineDryRun, windows: parseWindowsDryRun };
-  const packages = (parsers[osFamily] || parseWindowsDryRun)(r.stdout);
+  const { packages, held } = (PARSERS[osFamily] || PARSERS.windows)(r.stdout);
   const status = packages.length === 0 ? 'up_to_date' : 'awaiting_approval';
 
   // Best effort: who is using the package manager right now, which automatic updaters run, does it already need a restart?
@@ -280,16 +163,16 @@ async function runDryRun({ connectionId, conn, node, guestType, vmid, vmName, gu
   let seen = null;
   if (inspect.INSPECT[osFamily]) {
     try {
-      seen = inspect.parseInspect((await execFor(conn, guestType, node, vmid, inspect.INSPECT[osFamily], { timeoutMs: 20000, osFamily, guestHost })).stdout);
+      seen = inspect.parseInspect((await run(inspect.INSPECT[osFamily], { timeoutMs: osFamily === 'windows' ? 60000 : 20000, osFamily, guestHost })).stdout);
     } catch { /* leave it unknown */ }
   }
 
   const row = db
     .prepare(
-      `INSERT INTO patch_runs (connection_id, node, guest_type, vmid, vm_name, guest_host, os_family, status, packages_affected, dry_run_output, triggered_by, completed_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,${status === 'up_to_date' ? "datetime('now')" : 'NULL'})`
+      `INSERT INTO patch_runs (connection_id, node, guest_type, vmid, vm_name, guest_host, os_family, status, packages_affected, held_back, dry_run_output, triggered_by, completed_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,${status === 'up_to_date' ? "datetime('now')" : 'NULL'})`
     )
-    .run(connectionId, node, guestType, String(vmid), vmName || null, guestHost || null, osFamily, status, JSON.stringify(packages), r.stdout.slice(-20000), triggeredBy);
+    .run(connectionId, node, guestType, String(vmid), vmName || null, guestHost || null, osFamily, status, JSON.stringify(packages), held.length ? JSON.stringify(held) : null, r.stdout.slice(-20000), triggeredBy);
 
   if (seen && seen.complete) {
     db.prepare('UPDATE patch_runs SET reboot_required = ?, reboot_packages = ?, blockers = ? WHERE id = ?').run(
@@ -310,9 +193,11 @@ async function runDryRun({ connectionId, conn, node, guestType, vmid, vmName, gu
  *      cannot start in the middle of our run;
  *   3. the upgrade itself;
  *   4. ALWAYS give the paused updaters back — also when the upgrade failed or threw. */
-async function applyOnGuest(run, { pauseUpdaters = false, onPaused = () => {}, lockWaitMs = 600000, lockPollMs = 10000, detach = true, detachPollMs = 3000 } = {}, { exec, emit }) {
-  const cmd = APPLY_COMMANDS[run.os_family];
-  if (!cmd) throw new Error(`No apply command for OS family: ${run.os_family}`);
+async function applyOnGuest(run, { pauseUpdaters = false, onPaused = () => {}, lockWaitMs = 600000, lockPollMs = 10000, detach = true, detachPollMs, selection = null } = {}, { exec, emit }) {
+  // selection: { all, ids } from resolveSelection — only a PARTIAL selection changes the command. Windows always runs as a SYSTEM task (see windowsUpdate.js).
+  const ids = selection && !selection.all ? selection.ids : null;
+  const isWindows = run.os_family === 'windows';
+  const cmd = isWindows ? null : linuxApplyCommand(run.os_family, ids); // throws for a family it does not know
   const pre = [];
   const post = [];
   const say = (list, text) => { list.push(text); emit(text); };
@@ -339,10 +224,15 @@ async function applyOnGuest(run, { pauseUpdaters = false, onPaused = () => {}, l
     // On a Proxmox VM the command would be a child of the QEMU guest agent, which only returns output when the command is
     // over and takes the update down with it if the agent restarts. So the update runs detached on the machine and
     // InfraLoom follows its log (live output, and a hiccup in the connection no longer loses the run).
-    const detached = detach && run.guest_type === 'qemu' && ['debian', 'rhel'].includes(run.os_family);
-    const result = detached
-      ? await runDetached({ exec, command: cmd, runId: run.id, emit, pollMs: detachPollMs })
-      : await exec(cmd, { timeoutMs: run.os_family === 'windows' ? 3600000 : 1800000, onOutput: emit });
+    let result;
+    if (isWindows) {
+      result = await windowsUpdate.runWindowsUpdate({ exec, runId: run.id, ids, emit, pollMs: detachPollMs ?? 5000 });
+    } else {
+      const detached = detach && run.guest_type === 'qemu' && ['debian', 'rhel'].includes(run.os_family);
+      result = detached
+        ? await runDetached({ exec, command: cmd, runId: run.id, emit, pollMs: detachPollMs ?? 3000 })
+        : await exec(cmd, { timeoutMs: 1800000, onOutput: emit });
+    }
     return { result, pre, post, paused };
   } finally {
     if (paused.length) {
@@ -374,11 +264,14 @@ async function applyPatches(runId, approvedBy, options = {}, deps = {}) {
   const run = db.prepare('SELECT * FROM patch_runs WHERE id = ?').get(runId);
   if (!run) throw new Error('Patch run not found');
   if (run.status !== 'awaiting_approval') throw new Error(`Run is not awaiting approval (status: ${run.status})`);
+  // Which of the pending updates to install (throws with .status 400 when the selection is empty or not part of this check).
+  const selection = resolveSelection(run.os_family, JSON.parse(run.packages_affected || '[]'), options.selected);
 
   const conn = db.prepare('SELECT * FROM hypervisor_connections WHERE id = ?').get(run.connection_id);
   if (!conn) throw new Error('Hypervisor connection no longer exists');
 
-  db.prepare("UPDATE patch_runs SET status='running', approved_by=?, started_at=datetime('now') WHERE id=?").run(approvedBy, runId);
+  db.prepare("UPDATE patch_runs SET status='running', approved_by=?, started_at=datetime('now'), selected_packages=? WHERE id=?")
+    .run(approvedBy, selection.all ? null : JSON.stringify(selection.ids), runId);
   const io = global.io;
   if (io) io.emit('patch:started', { runId });
   // The guest is about to reboot services: mute alerts of monitors that point at it. Must never break patching.
@@ -398,7 +291,7 @@ async function applyPatches(runId, approvedBy, options = {}, deps = {}) {
   try {
     const { result, pre, post } = await applyOnGuest(
       run,
-      { pauseUpdaters: options.pauseUpdaters === true, lockWaitMs: options.lockWaitMs, lockPollMs: options.lockPollMs, detachPollMs: options.detachPollMs, onPaused: (units) => db.prepare('UPDATE patch_runs SET paused_units = ? WHERE id = ?').run(JSON.stringify(units), runId) },
+      { pauseUpdaters: options.pauseUpdaters === true, selection, lockWaitMs: options.lockWaitMs, lockPollMs: options.lockPollMs, detachPollMs: options.detachPollMs, onPaused: (units) => db.prepare('UPDATE patch_runs SET paused_units = ? WHERE id = ?').run(JSON.stringify(units), runId) },
       { exec, emit: onOutput }
     );
 
@@ -411,8 +304,12 @@ async function applyPatches(runId, approvedBy, options = {}, deps = {}) {
 
     // After a successful run: does the machine now need a restart? (best effort)
     let reboot = null;
-    if (status === 'completed' && inspect.INSPECT[run.os_family]) {
-      try { reboot = inspect.parseInspect((await exec(inspect.INSPECT[run.os_family], { timeoutMs: 20000 })).stdout); } catch { /* unknown */ }
+    if (status === 'completed' && (inspect.INSPECT[run.os_family] || /REBOOT REQUIRED/.test(output))) {
+      try { reboot = inspect.parseInspect((await exec(inspect.INSPECT[run.os_family], { timeoutMs: run.os_family === 'windows' ? 60000 : 20000 })).stdout); } catch { /* unknown */ }
+    // Windows Update itself said so in its log: that counts even when the registry look did not find a flag.
+    if (run.os_family === 'windows' && /REBOOT REQUIRED/.test(output) && reboot?.reboot !== true) {
+      reboot = { complete: true, reboot: true, rebootPackages: [...(reboot?.rebootPackages || []), 'Windows Update asked for a restart'] };
+    }
     }
     const why = status === 'failed' ? diagnose(output) : null;
 

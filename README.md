@@ -44,7 +44,7 @@ on your network.
 | **MyIP** | Public IP lookup from several sources (the dashboard card shows the location from ip.sb, in full), IP query, DNS resolver check (UDP and DoH) |
 | **Hypervisors** | Proxmox VE, Hyper-V and VMware ESXi (7.0+) in one view: node and guest drill-down, usage history, connection health alerts, [usage thresholds](#hypervisor-usage-thresholds) (storage, RAM, CPU, disk, offline nodes), power actions, SSH web terminal |
 | **Network Scanner** | `arp-scan` device inventory, on-demand `nmap` deep scan, Wake-on-LAN, new/offline device alerts |
-| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
+| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. You choose which packages or Windows updates to install. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
 
 ### Network device health
 
@@ -543,6 +543,20 @@ On **Debian/Ubuntu** a run is more than `apt-get upgrade`:
    the running flavour on plain Debian; on RHEL/Fedora `needs-restarting -r` if installed. A **Restart required** badge appears
    in the guest list and you get a **Machine needs a restart** notification. InfraLoom does not restart the machine for you.
    Alpine and Windows guests are not checked.
+6. **You choose what gets installed.** The approval panel lists every pending package (name, installed and new version, a
+   **Security** flag taken from the repository, a **New** flag for packages that are not installed yet, e.g. a new kernel) with
+   a checkbox each, a filter, *Select all shown* and *Select none*. The button says how many are chosen
+   (*Approve & apply 2 of 4*); leaving everything ticked is a full upgrade. Only operators/administrators can choose; viewers see the list.
+   InfraLoom validates the chosen names on the server before they reach a shell.
+7. **New dependencies and kept-back packages.** apt runs with `--with-new-pkgs`, so a new kernel or a new dependency is
+   installed instead of being silently kept back. What apt would still hold back is listed under *Kept back by apt*.
+
+On **Windows** (Proxmox VMs and Hyper-V VMs, over WinRM) the check lists each update with its KB number, size, a Security flag and
+whether it needs a restart, and you tick the ones to install. Windows does not let a remote session download or install updates
+(error `0x80070005`), so the install runs as a **one-time scheduled task under the SYSTEM account** on the machine. It writes its log to
+`C:\ProgramData\InfraLoom\` (folder limited to SYSTEM and Administrators), InfraLoom follows the log live, and if the connection
+drops the install carries on. The run ends as *success*, *partial* (some updates failed) or *failed*, with a diagnosis for common
+Windows Update error codes. Older checks made before this version have no update ids and can only be applied as a whole; run the check again to choose.
 
 ### Patch Management and the management SSH key
 

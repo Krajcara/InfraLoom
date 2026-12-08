@@ -5,6 +5,7 @@ const db = require('../db/database');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { writeAuditLog } = require('../middleware/audit');
 const patchService = require('../services/patchService');
+const { resolveSelection } = require('../lib/patchSelect');
 const proxmox = require('../lib/proxmoxClient');
 const hyperv = require('../lib/hypervClient');
 const esxi = require('../lib/esxiClient');
@@ -18,6 +19,8 @@ function shapeRun(r) {
   return {
     ...r,
     packages_affected: JSON.parse(r.packages_affected || '[]'),
+    selected_packages: parseJson(r.selected_packages),
+    held_back: parseJson(r.held_back) || [],
     blockers: parseJson(r.blockers),
     paused_units: parseJson(r.paused_units) || [],
     failure_reason: parseJson(r.failure_reason),
@@ -89,7 +92,7 @@ router.get('/overview', async (req, res) => {
         const key = `${val.connectionId}:${n.node}:${g.vmid}`;
         const lastRun = latestByGuest.get(key);
         g.lastRun = lastRun
-          ? { id: lastRun.id, status: lastRun.status, os_family: lastRun.os_family, packages: JSON.parse(lastRun.packages_affected || '[]').length, reboot_required: lastRun.reboot_required == null ? null : !!lastRun.reboot_required, checked_at: lastRun.created_at }
+          ? { id: lastRun.id, status: lastRun.status, os_family: lastRun.os_family, packages: JSON.parse(lastRun.packages_affected || '[]').length, installed: (parseJson(lastRun.selected_packages) || JSON.parse(lastRun.packages_affected || '[]')).length, reboot_required: lastRun.reboot_required == null ? null : !!lastRun.reboot_required, checked_at: lastRun.created_at }
           : null;
       });
     });
@@ -201,14 +204,25 @@ router.post('/runs/:id/approve', requireRole('superadmin', 'admin'), async (req,
   if (!run) return res.status(404).json({ error: 'Not found' });
   if (run.status !== 'awaiting_approval') return res.status(400).json({ error: `Run is not awaiting approval (status: ${run.status})` });
 
-  res.json({ ok: true, message: 'Patch run approved and started' });
+  // Which updates: a list of ids from the check (package names, or Windows update ids). Omitted = everything that was pending.
+  const selected = req.body?.selected ?? undefined;
+  let selection;
+  try {
+    selection = resolveSelection(run.os_family, JSON.parse(run.packages_affected || '[]'), selected);
+  } catch (err) {
+    return res.status(err.status || 400).json({ error: err.message });
+  }
+
+  res.json({ ok: true, message: 'Patch run approved and started', selected: selection.ids.length, of: JSON.parse(run.packages_affected || '[]').length });
   writeAuditLog({
     user_id: req.user.id, username: req.user.username, action: 'patch.approve',
-    module: 'patch_management', entity_id: run.id, details: { vmid: run.vmid, os_family: run.os_family, pause_updaters: req.body?.pauseUpdaters === true }, ip_address: req.ip,
+    module: 'patch_management', entity_id: run.id,
+    details: { vmid: run.vmid, os_family: run.os_family, pause_updaters: req.body?.pauseUpdaters === true, selected: selection.ids.length, of: JSON.parse(run.packages_affected || '[]').length, ...(selection.all ? {} : { selection: selection.ids.slice(0, 50) }) },
+    ip_address: req.ip,
   });
 
   try {
-    await patchService.applyPatches(run.id, req.user.username, { pauseUpdaters: req.body?.pauseUpdaters === true });
+    await patchService.applyPatches(run.id, req.user.username, { pauseUpdaters: req.body?.pauseUpdaters === true, selected: selection.all ? undefined : selection.ids });
   } catch (err) {
     console.error('[PatchManagement] Apply failed:', err.message);
   }

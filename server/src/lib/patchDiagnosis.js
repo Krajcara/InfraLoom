@@ -54,7 +54,7 @@ function diagnose(output) {
     return { code: 'timeout', title: 'The command timed out', detail: null, hint: 'The machine took longer than the limit. It may still be working — check it before starting another run.' };
   }
 
-  if (/No space left on device/.test(text)) {
+  if (/No space left on device|0x80070070/i.test(text)) {
     return { code: 'disk_full', title: 'The machine ran out of disk space', detail: null, hint: 'Free space (apt-get clean, remove old kernels, grow the disk) and run the update again.' };
   }
 
@@ -62,12 +62,29 @@ function diagnose(output) {
     return { code: 'repository', title: 'A software repository could not be verified', detail: (/(NO_PUBKEY \S+|Release file for \S+)/.exec(text) || [])[1] || null, hint: 'A missing signing key, an unsupported repository, or a wrong clock on the machine ("not valid yet"). Check the date/time first.' };
   }
 
+  // Windows Update reports its own error codes (HResult) per update and for the whole run.
+  if (/0x8024402C|0x80072EE2|0x80072EFD|0x80072EE7|0x8024401C|0x80244022/i.test(text)) {
+    return { code: 'network', title: 'The machine could not reach Windows Update', detail: (/0x[0-9A-F]{8}/i.exec(text) || [])[0] || null, hint: 'Check DNS, the gateway/firewall and any proxy on the machine (and the WSUS address, if it uses one), then run the update again.' };
+  }
   if ((m = /(Temporary failure resolving '([^']+)'|Could not resolve '([^']+)'|Failed to fetch (\S+)|Connection timed out|Unable to connect to (\S+))/.exec(text))) {
     return { code: 'network', title: 'The machine could not reach its package mirror', detail: m[2] || m[3] || m[4] || m[5] || null, hint: 'Check DNS, the default gateway/firewall and any proxy on the machine, then run the update again.' };
   }
 
   if (/Unmet dependencies|held broken packages|You might want to run .apt --fix-broken install/.test(text)) {
     return { code: 'broken_packages', title: 'Packages are in a broken or held state', detail: null, hint: 'On the machine run "apt-get -f install" and read what it says; remove or unhold the package it complains about.' };
+  }
+
+  if (/0x80070005/i.test(text)) {
+    return { code: 'access_denied', title: 'Windows Update refused access (0x80070005)', detail: null, hint: 'The update runs as a scheduled task under SYSTEM. The WinRM account has to be a member of Administrators on the machine so that it may create that task.' };
+  }
+  if (/0x80240022|0x8024200D|0x80073712|0x800F0922|0x80070BC9/i.test(text)) {
+    return { code: 'windows_update', title: 'Windows could not install an update', detail: (/0x[0-9A-F]{8}/i.exec(text) || [])[0] || null, hint: 'On the machine run "DISM /Online /Cleanup-Image /RestoreHealth", then "sfc /scannow", and run the update again. The code per update is in the console below.' };
+  }
+  if (/Could not copy the update script|Could not prepare the machine|Could not start the update task/.test(text)) {
+    return { code: 'windows_start', title: 'The update could not be started on the machine', detail: (/(Could not [^\n]{0,200})/.exec(text) || [])[1] || null, hint: 'The WinRM account must be an administrator (it creates a scheduled task under SYSTEM) and PowerShell must be allowed to run on the machine.' };
+  }
+  if (/___EXIT_2___/.test(text)) {
+    return { code: 'partial', title: 'Some of the updates were not installed', detail: null, hint: 'The console shows the result code and HResult of every update. Check again: the ones that did install are gone from the list.' };
   }
 
   return null;

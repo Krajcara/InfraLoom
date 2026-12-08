@@ -752,6 +752,9 @@ require('./traffic').migrate(db);
 // Firewall logs received as syslog (hourly summaries, security events).
 require('./syslog').migrate(db);
 
+// Patch Management: standalone Windows machines, selected updates, scheduled restarts (rebuilds patch_runs once).
+require('./patch').migrate(db);
+
 // Assistant notes: short facts an administrator asked the assistant to remember.
 db.exec(`
   CREATE TABLE IF NOT EXISTS assistant_notes (

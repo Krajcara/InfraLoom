@@ -27,6 +27,7 @@ const REBOOT_RHEL_SH =
 const INSPECT = {
   debian: `${PREFLIGHT_SH}; ${REBOOT_DEBIAN_SH}; echo INSPECT_DONE`,
   rhel: `${REBOOT_RHEL_SH}; echo INSPECT_DONE`,
+  windows: require('./windowsUpdate').REBOOT_SCRIPT, // PowerShell, multi-line: it travels over WinRM, not through sh
 };
 
 function parseInspect(out) {

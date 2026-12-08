@@ -390,7 +390,7 @@ function GuestStatusBadge({ lastRun }) {
     up_to_date: ['status-up', 'Up to date'],
     awaiting_approval: ['status-degraded', `${lastRun.packages} update(s) pending`],
     running: ['status-degraded', 'Checking/applying...'],
-    completed: ['status-up', `Patched (${lastRun.packages})`],
+    completed: ['status-up', `Patched (${lastRun.installed != null && lastRun.installed < lastRun.packages ? `${lastRun.installed} of ${lastRun.packages}` : lastRun.packages})`],
     failed: ['status-down', 'Failed'],
     cancelled: ['', 'Cancelled'],
   };
@@ -411,11 +411,13 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
   const [approving, setApproving] = useState(false);
   const [error, setError] = useState(null);
   const [pauseUpdaters, setPauseUpdaters] = useState(true);
+  const [picked, setPicked] = useState(() => new Set(pickableIds(initialRun)));
   const outputRef = useRef(null);
 
   useEffect(() => {
     setRun(initialRun);
     setOutput(initialRun.apply_output || '');
+    setPicked(new Set(pickableIds(initialRun)));
   }, [initialRun]);
 
   useSocket({
@@ -457,7 +459,10 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
     setApproving(true);
     setError(null);
     try {
-      await api.post(`/patch-management/runs/${run.id}/approve`, { pauseUpdaters: pauseUpdaters && (run.blockers?.updaters?.length || 0) > 0 });
+      const ids = pickableIds(run);
+      // Everything chosen (or the check has no ids to choose by) = no list: the server then installs what was pending.
+      const subset = ids.length > 0 && picked.size < ids.length ? { selected: ids.filter((id) => picked.has(id)) } : {};
+      await api.post(`/patch-management/runs/${run.id}/approve`, { pauseUpdaters: pauseUpdaters && (run.blockers?.updaters?.length || 0) > 0, ...subset });
       setRun((r) => ({ ...r, status: 'running' }));
     } catch (err) {
       setError(err.message);
@@ -479,7 +484,7 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
     <section className="card patch-active-panel">
       <div className="page-header-row">
         <h2>
-          {run.vm_name || `#${run.vmid}`} — <GuestStatusBadge lastRun={{ status: run.status, packages: run.packages_affected?.length || 0, reboot_required: run.reboot_required }} />
+          {run.vm_name || `#${run.vmid}`} — <GuestStatusBadge lastRun={{ status: run.status, packages: run.packages_affected?.length || 0, installed: run.selected_packages?.length ?? null, reboot_required: run.reboot_required }} />
         </h2>
         <button className="icon-btn" onClick={onClose}><X size={16} /></button>
       </div>
@@ -489,18 +494,7 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
       {(run.status === 'awaiting_approval' || run.status === 'up_to_date') && (
         <>
           {run.packages_affected?.length > 0 ? (
-            <table className="table">
-              <thead><tr><th>Package</th><th>Current</th><th>New</th></tr></thead>
-              <tbody>
-                {run.packages_affected.map((p, i) => (
-                  <tr key={i}>
-                    <td>{p.name}</td>
-                    <td className="muted mono">{p.current_version || '—'}</td>
-                    <td className="mono">{p.new_version}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <PackagePicker run={run} picked={picked} setPicked={setPicked} editable={canApprove && run.status === 'awaiting_approval'} />
           ) : (
             <p className="success">No packages need updating — system is up to date.</p>
           )}
@@ -525,7 +519,9 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
           )}
           {canApprove && run.status === 'awaiting_approval' && run.packages_affected?.length > 0 && (
             <div className="form-row">
-              <button onClick={approve} disabled={approving}><Check size={14} /> {approving ? 'Starting...' : 'Approve & apply'}</button>
+              <button onClick={approve} disabled={approving || (pickableIds(run).length > 0 && picked.size === 0)}>
+                <Check size={14} /> {approving ? 'Starting...' : pickableIds(run).length > 0 && picked.size < pickableIds(run).length ? `Approve & apply ${picked.size} of ${pickableIds(run).length}` : 'Approve & apply'}
+              </button>
               <button onClick={cancel}>Cancel</button>
             </div>
           )}
@@ -539,6 +535,11 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
           {run.failure_reason.detail && <span className="muted"> — {run.failure_reason.detail}</span>}
           <p>{run.failure_reason.hint}</p>
         </div>
+      )}
+      {run.status === 'completed' && run.selected_packages && run.selected_packages.length < (run.packages_affected?.length || 0) && (
+        <p className="muted">
+          Installed {run.selected_packages.length} of the {run.packages_affected.length} updates that were pending. The others were left alone — run "Check for updates" again to see what is still open.
+        </p>
       )}
       {run.status !== 'running' && run.reboot_required === true && (
         <div className="patch-restart">
@@ -556,5 +557,104 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** The id by which an update is chosen: the Windows Update id, or the package name on Linux. */
+const itemIdOf = (osFamily, p) => (osFamily === 'windows' ? p.id : p.name);
+/** Ids of everything that can be chosen one by one; empty when the check has none (a check made by an older version on Windows). */
+function pickableIds(run) {
+  const items = run.packages_affected || [];
+  const ids = items.map((p) => itemIdOf(run.os_family, p));
+  return ids.length > 0 && ids.every(Boolean) ? ids : [];
+}
+
+function PackagePicker({ run, picked, setPicked, editable }) {
+  const [filter, setFilter] = useState('');
+  const windows = run.os_family === 'windows';
+  const items = run.packages_affected || [];
+  const ids = pickableIds(run);
+  const canPick = editable && ids.length > 0;
+  const q = filter.trim().toLowerCase();
+  const shown = items.filter((p) => !q || `${p.name} ${p.kb || ''} ${p.new_version || ''}`.toLowerCase().includes(q));
+  const held = run.held_back || [];
+
+  function toggle(id) {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      return next;
+    });
+  }
+  function setShown(on) {
+    setPicked((prev) => {
+      const next = new Set(prev);
+      for (const p of shown) { const id = itemIdOf(run.os_family, p); if (on) next.add(id); else next.delete(id); }
+      return next;
+    });
+  }
+
+  return (
+    <div className="patch-picker">
+      {canPick && (
+        <div className="patch-picker-bar">
+          <input type="search" placeholder={windows ? 'Filter by title or KB' : 'Filter packages'} value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filter the list" />
+          <button type="button" className="btn-link" onClick={() => setShown(true)}>Select all{q ? ' shown' : ''}</button>
+          <button type="button" className="btn-link" onClick={() => setShown(false)}>Select none{q ? ' shown' : ''}</button>
+          <span className="muted patch-picker-count" aria-live="polite">{picked.size} of {ids.length} selected</span>
+        </div>
+      )}
+      {editable && !canPick && windows && (
+        <p className="muted">This check was made by an older version, so the updates cannot be chosen one by one. Run "Check for updates" again to choose; approving now installs all of them.</p>
+      )}
+      <table className="table patch-picker-table">
+        <thead>
+          <tr>
+            {canPick && <th className="patch-picker-check" />}
+            <th>{windows ? 'Update' : 'Package'}</th>
+            {windows ? <><th>KB</th><th>Size</th></> : <><th>Current</th><th>New</th></>}
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((p) => {
+            const id = itemIdOf(run.os_family, p);
+            return (
+              <tr key={id || p.name}>
+                {canPick && (
+                  <td className="patch-picker-check">
+                    <input type="checkbox" checked={picked.has(id)} onChange={() => toggle(id)} aria-label={`Install ${p.name}`} />
+                  </td>
+                )}
+                <td>{p.name}</td>
+                {windows ? (
+                  <>
+                    <td className="mono">{p.kb || '—'}</td>
+                    <td className="muted mono">{p.size_mb != null ? `${p.size_mb} MB` : '—'}</td>
+                  </>
+                ) : (
+                  <>
+                    <td className="muted mono">{p.current_version || '—'}</td>
+                    <td className="mono">{p.new_version}</td>
+                  </>
+                )}
+                <td>
+                  {p.security && <span className="status-badge status-degraded patch-flag" title="A security update">Security</span>}
+                  {p.is_new && <span className="status-badge patch-flag" title="Not installed yet: apt adds it because an upgrade needs it (for example a new kernel)">New</span>}
+                  {p.reboot && <span className="status-badge patch-flag" title="Windows says this update needs a restart">Restart</span>}
+                </td>
+              </tr>
+            );
+          })}
+          {shown.length === 0 && <tr><td colSpan={5} className="muted">Nothing matches the filter.</td></tr>}
+        </tbody>
+      </table>
+      {held.length > 0 && (
+        <p className="muted patch-held">
+          <strong>Kept back by apt ({held.length}):</strong> {held.slice(0, 12).join(', ')}{held.length > 12 ? `, and ${held.length - 12} more` : ''}. These are not installed:
+          apt holds a package back when upgrading it would mean removing another one.
+        </p>
+      )}
+    </div>
   );
 }

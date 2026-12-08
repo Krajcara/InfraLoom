@@ -3151,3 +3151,12 @@ a.cab-btn:hover { background: #1f57d6; }
 .ipam-table input, .ipam-table select { width: 100%; min-width: 60px; box-sizing: border-box; }
 .ipam-add { margin-top: 12px; border-top: 1px solid #2a2e38; padding-top: 8px; }
 .ipam-netform { margin-top: 10px; }
+
+/* Patch Management: choosing which updates to install */
+.patch-picker-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 8px 0; }
+.patch-picker-bar input[type=search] { width: 240px; max-width: 100%; }
+.patch-picker-count { margin-left: auto; }
+.patch-picker-table .patch-picker-check { width: 32px; }
+.patch-picker-table input[type=checkbox] { width: auto; }
+.patch-flag { margin-left: 4px; font-size: 11px; }
+.patch-held { margin-top: 8px; }
