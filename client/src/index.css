@@ -3160,3 +3160,9 @@ a.cab-btn:hover { background: #1f57d6; }
 .patch-picker-table input[type=checkbox] { width: auto; }
 .patch-flag { margin-left: 4px; font-size: 11px; }
 .patch-held { margin-top: 8px; }
+
+.patch-restart-form { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
+.patch-restart-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.patch-restart-force { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; flex-wrap: wrap; font-size: 13px; text-align: left; }
+.patch-restart-force input[type=checkbox] { width: auto; margin: 0; flex: none; }
+.patch-restart-actions input[type=datetime-local] { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border, #334155); background: transparent; color: inherit; }

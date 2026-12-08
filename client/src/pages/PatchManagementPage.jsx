@@ -398,7 +398,12 @@ function GuestStatusBadge({ lastRun }) {
   return (
     <>
       <span className={`status-badge ${cls}`}>{label}</span>
-      {lastRun.reboot_required === true && lastRun.status !== 'running' && (
+      {['scheduled', 'running', 'waiting'].includes(lastRun.restart_state) && (
+        <span className="status-badge status-degraded" style={{ marginLeft: 6 }}>
+          {lastRun.restart_state === 'scheduled' ? `Restart ${fmtWhen(lastRun.restart_at)}` : 'Restarting...'}
+        </span>
+      )}
+      {lastRun.reboot_required === true && lastRun.status !== 'running' && !['scheduled', 'running', 'waiting'].includes(lastRun.restart_state) && (
         <span className="status-badge status-degraded" style={{ marginLeft: 6 }} title="The machine has to be restarted to finish applying updates">Restart required</span>
       )}
     </>
@@ -541,22 +546,109 @@ function ActiveRunPanel({ run: initialRun, canApprove, onClose }) {
           Installed {run.selected_packages.length} of the {run.packages_affected.length} updates that were pending. The others were left alone — run "Check for updates" again to see what is still open.
         </p>
       )}
-      {run.status !== 'running' && run.reboot_required === true && (
-        <div className="patch-restart">
-          <strong>This machine needs a restart</strong> to finish applying updates.
-          {run.reboot_packages?.length > 0 && <span className="muted"> {run.reboot_packages.slice(0, 6).join(', ')}</span>}
-        </div>
-      )}
+      <RestartPanel run={run} canApprove={canApprove} onChanged={(r) => setRun(r)} />
       {run.paused_units?.length > 0 && run.status !== 'running' && (
         <p className="muted">Paused during this run and started again afterwards: {run.paused_units.join(', ')}.</p>
       )}
 
-      {(run.status === 'running' || run.status === 'completed' || run.status === 'failed') && (
+      {(run.status === 'running' || ((run.status === 'completed' || run.status === 'failed') && output)) && (
         <div ref={outputRef} className="patch-output-console">
           <pre>{output || 'Waiting for output...'}</pre>
         </div>
       )}
     </section>
+  );
+}
+
+const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '');
+const pad = (n) => String(n).padStart(2, '0');
+const toLocalInput = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+/** The next midnight (00:00) in the browser's time zone. */
+function nextMidnight() { const d = new Date(); d.setHours(24, 0, 0, 0); return d; }
+
+/** Restart after patching: now, tonight at midnight or at a chosen time, then what became of it. */
+function RestartPanel({ run, canApprove, onChanged }) {
+  const [force, setForce] = useState(true);
+  const [custom, setCustom] = useState(() => toLocalInput(nextMidnight()));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const isWindows = run.os_family === 'windows';
+  const state = run.restart_state;
+  const live = ['scheduled', 'running', 'waiting'].includes(state);
+
+  useEffect(() => {
+    if (!isWindows) return;
+    api.get(`/patch-management/guest-settings/${run.connection_id}/${run.vmid}`).then((d) => setForce(!!d.force_close)).catch(() => {});
+  }, [isWindows, run.connection_id, run.vmid]);
+
+  const refresh = () => api.get(`/patch-management/runs/${run.id}`).then((d) => onChanged(d.run)).catch(() => {});
+  useSocket({ 'patch:restart': (d) => { if (d.runId === run.id) refresh(); } });
+  useEffect(() => {
+    if (!live) return undefined;
+    const t = setInterval(refresh, 8000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, run.id]);
+
+  if (!['completed', 'up_to_date'].includes(run.status)) return null;
+  if (!state && run.reboot_required === false) return null;
+  if (!state && run.reboot_required == null && run.status === 'up_to_date') return null;
+
+  async function plan(when, at) {
+    setBusy(true); setError(null);
+    try {
+      const d = await api.post(`/patch-management/runs/${run.id}/restart`, { when, ...(at ? { at: at.toISOString() } : {}), ...(isWindows ? { force } : {}) });
+      onChanged(d.run);
+    } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  async function cancel() {
+    setBusy(true); setError(null);
+    try { await api.post(`/patch-management/runs/${run.id}/restart/cancel`, {}); await refresh(); } catch (e) { setError(e.message); } finally { setBusy(false); }
+  }
+  async function remember() {
+    try { await api.put(`/patch-management/guest-settings/${run.connection_id}/${run.vmid}`, { force_close: force }); } catch (e) { setError(e.message); }
+  }
+  const customDate = custom ? new Date(custom) : null;
+  const customOk = customDate && !Number.isNaN(customDate.getTime()) && customDate.getTime() > Date.now();
+
+  return (
+    <div className="patch-restart" data-testid="restart-panel">
+      {state === 'scheduled' && (
+        <>
+          <strong>Restart planned for {fmtWhen(run.restart_at)}</strong>{run.restart_by ? <span className="muted"> by {run.restart_by}</span> : null}
+          {isWindows && <span className="muted"> · {run.restart_force ? 'applications that block it will be closed (/f)' : 'applications are not forced to close'}</span>}
+          {canApprove && <div className="patch-restart-actions"><button className="btn btn-secondary btn-sm" disabled={busy} onClick={cancel}>Cancel restart</button></div>}
+        </>
+      )}
+      {(state === 'running' || state === 'waiting') && <strong>Restarting {run.vm_name || `#${run.vmid}`}... waiting for the machine to come back</strong>}
+      {state === 'done' && <><strong>Restarted</strong> <span className="muted">{run.restart_note} ({fmtWhen(run.restart_finished_at)})</span></>}
+      {state === 'failed' && <><strong>Restart failed:</strong> {run.restart_note}</>}
+      {state === 'missed' && <><strong>Restart missed:</strong> {run.restart_note}</>}
+      {state === 'cancelled' && <span className="muted">The planned restart was cancelled.</span>}
+      {(!state || ['done', 'failed', 'missed', 'cancelled'].includes(state)) && run.reboot_required === true && (
+        <div>
+          <strong>This machine needs a restart</strong> to finish applying updates.
+          {run.reboot_packages?.length > 0 && <span className="muted"> {run.reboot_packages.slice(0, 6).join(', ')}</span>}
+        </div>
+      )}
+      {canApprove && !live && (
+        <div className="patch-restart-form">
+          {isWindows && (
+            <label className="patch-restart-force">
+              <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} /> Close applications that block the restart (/f)
+              <button type="button" className="btn btn-link btn-sm" onClick={remember}>Remember for this machine</button>
+            </label>
+          )}
+          <div className="patch-restart-actions">
+            <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => { if (window.confirm(`Restart ${run.vm_name || `#${run.vmid}`} now?`)) plan('now'); }}>Restart now</button>
+            <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => plan('at', nextMidnight())}>Tonight at midnight</button>
+            <input type="datetime-local" value={custom} onChange={(e) => setCustom(e.target.value)} aria-label="Restart at" />
+            <button className="btn btn-secondary btn-sm" disabled={busy || !customOk} onClick={() => plan('at', customDate)}>Schedule</button>
+          </div>
+        </div>
+      )}
+      {error && <p className="form-error">{error}</p>}
+    </div>
   );
 }
 

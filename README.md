@@ -44,7 +44,7 @@ on your network.
 | **MyIP** | Public IP lookup from several sources (the dashboard card shows the location from ip.sb, in full), IP query, DNS resolver check (UDP and DoH) |
 | **Hypervisors** | Proxmox VE, Hyper-V and VMware ESXi (7.0+) in one view: node and guest drill-down, usage history, connection health alerts, [usage thresholds](#hypervisor-usage-thresholds) (storage, RAM, CPU, disk, offline nodes), power actions, SSH web terminal |
 | **Network Scanner** | `arp-scan` device inventory, on-demand `nmap` deep scan, Wake-on-LAN, new/offline device alerts |
-| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. You choose which packages or Windows updates to install. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
+| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. You choose which packages or Windows updates to install, and can restart the machine now or at a time you set (e.g. midnight), with a check that it really came back. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
 
 ### Network device health
 
@@ -279,7 +279,7 @@ back, and an amber banner on every page reminds you that alerts are muted.
 
 In-app bell with live toasts, plus Telegram, Slack, Discord, ntfy, Pushover and e-mail. Every event type
 (monitor down/up, SSL/licence/Entra expiry, new or offline network device, hypervisor unreachable, UPS on battery,
-low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching, the assistant's daily report and alert explanations) can be switched per channel, with quiet hours, and muted per target by a
+low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching, a scheduled restart failed or was missed, the assistant's daily report and alert explanations) can be switched per channel, with quiet hours, and muted per target by a
 [maintenance window](#maintenance-windows).
 
 ### Assistant
@@ -557,6 +557,22 @@ whether it needs a restart, and you tick the ones to install. Windows does not l
 `C:\ProgramData\InfraLoom\` (folder limited to SYSTEM and Administrators), InfraLoom follows the log live, and if the connection
 drops the install carries on. The run ends as *success*, *partial* (some updates failed) or *failed*, with a diagnosis for common
 Windows Update error codes. Older checks made before this version have no update ids and can only be applied as a whole; run the check again to choose.
+
+### Restarting after a patch run
+
+After a finished run (and whenever a machine is flagged *Restart required*) administrators get three choices in the run panel: **Restart now**,
+**Tonight at midnight** (the next 00:00 in your browser's time zone) or **Schedule** at a date and time you pick. A machine has one restart planned at a
+time; a planned restart can be cancelled until it starts.
+
+- **It checks that the machine really restarted.** Before restarting, InfraLoom reads a boot marker from the machine (the kernel boot id and the start of PID 1
+  on Linux, so containers count too; the last boot time on Windows). It then waits for the marker to *change*. The machine being unreachable meanwhile is normal; the run records
+  the downtime. If the machine never goes down (5 minutes) or does not come back (20 minutes), the restart is marked **failed** and you get a *Scheduled restart failed or was missed* notification.
+- **Alerts are muted for that machine** (its monitors get a short maintenance window, ending a few minutes after it is back).
+- **Missed and interrupted restarts.** If InfraLoom was not running at the planned time and more than an hour has passed, the restart is marked *missed* and is **not** done late.
+  If InfraLoom is restarted while waiting for a machine, it carries on waiting; if it was restarted while only starting the restart, the run says so and the machine should be checked.
+- **Windows: close applications (`/f`).** `shutdown.exe /r /t 15` is used, with `/f` when *Close applications that block the restart* is ticked. The default is **on** and is remembered **per machine**
+  (*Remember for this machine*), so a workstation can be set to off. Linux has no such option.
+- Restarts are planned by administrators only; operators and viewers see the state. Every plan and cancel is in the audit log.
 
 ### Patch Management and the management SSH key
 

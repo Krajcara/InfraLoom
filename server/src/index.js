@@ -155,6 +155,7 @@ require('./services/backupService').initScheduler();
 require('./services/fortigateSyncService').initScheduler();
 require('./services/upsService').initScheduler();
 require('./services/maintenanceService').initScheduler();
+require('./services/patchRestartService').initScheduler();
 require('./services/deviceHealthService').initScheduler();
 require('./services/dmarc/service').initScheduler();
 require('./services/traffic/service').initScheduler();

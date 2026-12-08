@@ -254,6 +254,30 @@ function endForPatchRun(runId) {
   return r.changes;
 }
 
+/** A restart has its own, short window: alerts of the machine's monitors are muted while it is down and for a while after. */
+const RESTART_WINDOW_MIN = 20;
+function startForRestart(run, minutes = RESTART_WINDOW_MIN) {
+  const monitors = monitorsForGuest(run.vm_name, run.guest_host);
+  const now = nowIso();
+  for (const m of monitors) {
+    createWindow({
+      target_type: 'monitor', target_id: m.id, target_label: m.label,
+      starts_at: now, ends_at: plusMin(now, minutes),
+      reason: `Restart after patch run #${run.id} on ${run.vm_name || run.vmid}`, source: 'patch', source_ref: `restart-${run.id}`, created_by: 'patch management',
+    });
+  }
+  return monitors.length;
+}
+
+function endForRestart(runId) {
+  const end = plusMin(nowIso(), PATCH_GRACE_MIN);
+  const r = db
+    .prepare("UPDATE maintenance_windows SET ends_at = MIN(ends_at, ?) WHERE source = 'patch' AND source_ref = ? AND ended_at IS NULL")
+    .run(end, `restart-${runId}`);
+  if (r.changes) emit();
+  return r.changes;
+}
+
 // ── scheduler ──────────────────────────────────────────────────────────────
 
 let task = null;
@@ -270,5 +294,5 @@ module.exports = {
   STATE_EVENTS, TARGET_TYPES, MAX_WINDOW_MIN,
   activeFor, activeWindows, lookup, brief, statusOf, suppress,
   createWindow, endNow, processExpired, recheck,
-  monitorsForGuest, startForPatchRun, endForPatchRun, initScheduler,
+  monitorsForGuest, startForPatchRun, endForPatchRun, startForRestart, endForRestart, initScheduler,
 };

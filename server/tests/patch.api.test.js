@@ -97,3 +97,57 @@ test('a run that is not waiting for approval cannot be approved again', async ()
   store.prepare("UPDATE patch_runs SET status = 'completed' WHERE id = ?").run(id);
   assert.equal((await c.admin.post(`${P}/runs/${id}/approve`, { selected: ['curl'] })).status, 400);
 });
+
+// ── restart (1.26.0) ──
+const mkDone = (os = 'debian') => store.prepare(
+  `INSERT INTO patch_runs (connection_id, node, guest_type, vmid, vm_name, os_family, status, packages_affected, triggered_by, reboot_required)
+   VALUES (?, 'pve1', 'lxc', ?, 'box', ?, 'completed', '[]', 'tester', 1)`
+).run(connId, String(500000 + Math.floor(Math.random() * 1e6)), os).lastInsertRowid;
+const inAnHour = () => new Date(Date.now() + 3600000).toISOString();
+
+test('restart: only administrators plan one; bad input is refused; a good one is stored and audited', async () => {
+  const id = mkDone();
+  const url = `${P}/runs/${id}/restart`;
+  assert.equal((await c.anon.post(url, { when: 'now' })).status, 401);
+  assert.equal((await c.viewer.post(url, { when: 'now' })).status, 403);
+  assert.equal((await c.operator.post(url, { when: 'now' })).status, 403);
+  assert.equal((await c.admin.post(url, {})).status, 400);
+  assert.equal((await c.admin.post(url, { when: 'at' })).status, 400);
+  assert.equal((await c.admin.post(url, { when: 'at', at: '2020-01-01T00:00:00Z' })).status, 400);
+  assert.equal((await c.admin.post(url, { when: 'at', at: inAnHour(), force: 'yes' })).status, 400);
+  assert.equal(store.prepare('SELECT restart_state FROM patch_runs WHERE id = ?').get(id).restart_state, null);
+
+  const at = inAnHour();
+  const r = await c.admin.post(url, { when: 'at', at });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.run.restart_state, 'scheduled');
+  assert.equal(r.body.run.restart_at, at);
+  assert.equal((await c.admin.post(url, { when: 'at', at })).status, 409, 'a second plan for the same machine');
+  const log = store.prepare("SELECT username FROM audit_log WHERE action = 'patch.restart_schedule' AND entity_id = ?").get(String(id));
+  assert.ok(log);
+
+  assert.equal((await c.viewer.post(`${url}/cancel`, {})).status, 403);
+  assert.equal((await c.admin.post(`${url}/cancel`, {})).status, 200);
+  assert.equal((await c.admin.post(`${url}/cancel`, {})).status, 400);
+  assert.equal((await c.viewer.get(`${P}/runs/${id}`)).body.run.restart_state, 'cancelled');
+});
+
+test('restart: a run that is still waiting for approval cannot be restarted', async () => {
+  const id = mkRun('debian', LIN);
+  assert.equal((await c.admin.post(`${P}/runs/${id}/restart`, { when: 'now' })).status, 400);
+});
+
+test('per-machine setting: Windows /f defaults to on, administrators change it, others only read it', async () => {
+  const g = `${P}/guest-settings/${connId}/777`;
+  assert.equal((await c.viewer.get(g)).body.force_close, true);
+  assert.equal((await c.operator.put(g, { force_close: false })).status, 403);
+  assert.equal((await c.admin.put(g, { force_close: 'no' })).status, 400);
+  assert.equal((await c.admin.put(g, { force_close: false })).status, 200);
+  assert.equal((await c.viewer.get(g)).body.force_close, false);
+  assert.equal((await c.admin.put(`${P}/guest-settings/99999/777`, { force_close: true })).status, 404);
+  // a restart planned for that machine picks the setting up
+  const id = store.prepare(`INSERT INTO patch_runs (connection_id, node, guest_type, vmid, vm_name, os_family, status, packages_affected, triggered_by)
+    VALUES (?, 'pve1', 'qemu', '777', 'win', 'windows', 'completed', '[]', 't')`).run(connId).lastInsertRowid;
+  const r = await c.admin.post(`${P}/runs/${id}/restart`, { when: 'at', at: inAnHour() });
+  assert.equal(r.body.run.restart_force, false);
+});

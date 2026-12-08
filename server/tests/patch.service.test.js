@@ -79,9 +79,9 @@ function fakeWindows({ code = 0, polls = 3, startReply = 'STARTED:task', loseCon
 // ── the migration ──────────────────────────────────────────────────────────
 
 test('the new columns come from a numbered migration', () => {
-  assert.deepEqual(db.prepare('SELECT version FROM patch_migrations').all().map((r) => r.version), ['001_selection']);
+  assert.deepEqual(db.prepare('SELECT version FROM patch_migrations').all().map((r) => r.version), ['001_selection', '002_restart']);
   const cols = db.prepare('PRAGMA table_info(patch_runs)').all().map((c) => c.name);
-  assert.ok(cols.includes('selected_packages') && cols.includes('held_back'));
+  assert.ok(cols.includes('selected_packages') && cols.includes('held_back') && cols.includes('restart_state') && cols.includes('restart_downtime_s'));
 });
 
 test('an older database keeps its patch runs when it is upgraded, and the upgrade runs only once', () => {
@@ -89,10 +89,10 @@ test('an older database keeps its patch runs when it is upgraded, and the upgrad
   old.exec(`CREATE TABLE patch_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id INTEGER NOT NULL, node TEXT NOT NULL, guest_type TEXT NOT NULL, vmid TEXT NOT NULL, status TEXT, packages_affected TEXT);
             INSERT INTO patch_runs (connection_id, node, guest_type, vmid, status, packages_affected) VALUES (1, 'pve1', 'qemu', '100', 'completed', '[{"name":"curl"}]');`);
   const { migrate } = require('../src/db/patch');
-  assert.deepEqual(migrate(old), ['001_selection']);
+  assert.deepEqual(migrate(old), ['001_selection', '002_restart']);
   assert.deepEqual(migrate(old), []);
   const r = old.prepare('SELECT * FROM patch_runs').get();
-  assert.deepEqual([r.vmid, r.status, r.packages_affected, r.selected_packages, r.held_back], ['100', 'completed', '[{"name":"curl"}]', null, null]);
+  assert.deepEqual([r.vmid, r.status, r.packages_affected, r.selected_packages, r.held_back, r.restart_state], ['100', 'completed', '[{"name":"curl"}]', null, null, null]);
 });
 
 // ── the check ──────────────────────────────────────────────────────────────
