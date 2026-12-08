@@ -79,20 +79,44 @@ function fakeWindows({ code = 0, polls = 3, startReply = 'STARTED:task', loseCon
 // ── the migration ──────────────────────────────────────────────────────────
 
 test('the new columns come from a numbered migration', () => {
-  assert.deepEqual(db.prepare('SELECT version FROM patch_migrations').all().map((r) => r.version), ['001_selection', '002_restart']);
+  assert.deepEqual(db.prepare('SELECT version FROM patch_migrations').all().map((r) => r.version), ['001_selection', '002_restart', '003_machines']);
   const cols = db.prepare('PRAGMA table_info(patch_runs)').all().map((c) => c.name);
   assert.ok(cols.includes('selected_packages') && cols.includes('held_back') && cols.includes('restart_state') && cols.includes('restart_downtime_s'));
 });
 
 test('an older database keeps its patch runs when it is upgraded, and the upgrade runs only once', () => {
+  // The patch_runs table exactly as 1.24.2 left it, with a hypervisor connection and a run that has data in every old column.
   const old = new Database(':memory:');
-  old.exec(`CREATE TABLE patch_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id INTEGER NOT NULL, node TEXT NOT NULL, guest_type TEXT NOT NULL, vmid TEXT NOT NULL, status TEXT, packages_affected TEXT);
-            INSERT INTO patch_runs (connection_id, node, guest_type, vmid, status, packages_affected) VALUES (1, 'pve1', 'qemu', '100', 'completed', '[{"name":"curl"}]');`);
+  old.pragma('foreign_keys = ON');
+  old.exec(`CREATE TABLE hypervisor_connections (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
+    CREATE TABLE guest_winrm_credentials (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id INTEGER NOT NULL, vmid TEXT NOT NULL, host TEXT, port INTEGER DEFAULT 5985, username TEXT, password TEXT);
+    CREATE TABLE patch_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id INTEGER NOT NULL, node TEXT NOT NULL, guest_type TEXT NOT NULL, vmid TEXT NOT NULL, vm_name TEXT, os_family TEXT,
+      status TEXT NOT NULL DEFAULT 'dry_run', packages_affected TEXT, dry_run_output TEXT, apply_output TEXT, error TEXT, triggered_by TEXT, approved_by TEXT, created_at TEXT DEFAULT (datetime('now')),
+      started_at TEXT, completed_at TEXT, guest_host TEXT, reboot_required INTEGER, reboot_packages TEXT, blockers TEXT, paused_units TEXT, failure_reason TEXT,
+      FOREIGN KEY (connection_id) REFERENCES hypervisor_connections(id) ON DELETE CASCADE);
+    INSERT INTO hypervisor_connections (name) VALUES ('pve');
+    INSERT INTO patch_runs (connection_id, node, guest_type, vmid, vm_name, os_family, status, packages_affected, apply_output, triggered_by, approved_by, guest_host, reboot_required, reboot_packages, failure_reason)
+      VALUES (1, 'pve1', 'qemu', '100', 'box', 'debian', 'completed', '[{"name":"curl"}]', 'done', 'sasa', 'sasa', '10.0.0.5', 1, '["kernel"]', '{"code":"x"}');`);
   const { migrate } = require('../src/db/patch');
-  assert.deepEqual(migrate(old), ['001_selection', '002_restart']);
+  assert.deepEqual(migrate(old), ['001_selection', '002_restart', '003_machines']);
   assert.deepEqual(migrate(old), []);
   const r = old.prepare('SELECT * FROM patch_runs').get();
-  assert.deepEqual([r.vmid, r.status, r.packages_affected, r.selected_packages, r.held_back, r.restart_state], ['100', 'completed', '[{"name":"curl"}]', null, null, null]);
+  assert.deepEqual(
+    [r.id, r.connection_id, r.machine_id, r.vmid, r.vm_name, r.status, r.packages_affected, r.apply_output, r.approved_by, r.guest_host, r.reboot_required, r.reboot_packages, r.failure_reason, r.selected_packages, r.restart_state],
+    [1, 1, null, '100', 'box', 'completed', '[{"name":"curl"}]', 'done', 'sasa', '10.0.0.5', 1, '["kernel"]', '{"code":"x"}', null, null]
+  );
+  assert.deepEqual(old.prepare('PRAGMA foreign_key_check').all(), []);
+  // a run belongs to a connection OR a machine — never both, never neither
+  const ins = (c, m) => old.prepare("INSERT INTO patch_runs (connection_id, machine_id, node, guest_type, vmid) VALUES (?,?, 'n','machine','1')").run(c, m);
+  old.prepare("INSERT INTO machines (name, host) VALUES ('pc1', '10.0.0.9')").run();
+  assert.doesNotThrow(() => ins(null, 1));
+  assert.throws(() => ins(1, 1));
+  assert.throws(() => ins(null, null));
+  // deleting a connection still removes its runs; deleting a machine removes its runs
+  old.prepare('DELETE FROM hypervisor_connections WHERE id = 1').run();
+  old.prepare('DELETE FROM machines WHERE id = 1').run();
+  assert.equal(old.prepare('SELECT COUNT(*) n FROM patch_runs').get().n, 0);
+  assert.ok(old.prepare("SELECT 1 FROM pragma_table_info('guest_winrm_credentials') WHERE name = 'use_https'").get());
 });
 
 // ── the check ──────────────────────────────────────────────────────────────

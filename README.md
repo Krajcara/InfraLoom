@@ -44,7 +44,7 @@ on your network.
 | **MyIP** | Public IP lookup from several sources (the dashboard card shows the location from ip.sb, in full), IP query, DNS resolver check (UDP and DoH) |
 | **Hypervisors** | Proxmox VE, Hyper-V and VMware ESXi (7.0+) in one view: node and guest drill-down, usage history, connection health alerts, [usage thresholds](#hypervisor-usage-thresholds) (storage, RAM, CPU, disk, offline nodes), power actions, SSH web terminal |
 | **Network Scanner** | `arp-scan` device inventory, on-demand `nmap` deep scan, Wake-on-LAN, new/offline device alerts |
-| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. You choose which packages or Windows updates to install, and can restart the machine now or at a time you set (e.g. midnight), with a check that it really came back. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
+| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. You choose which packages or Windows updates to install, can restart the machine now or at a time you set (e.g. midnight) with a check that it really came back, and also patches **standalone Windows computers** (servers and workstations that are not hypervisor guests) over WinRM. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
 
 ### Network device health
 
@@ -573,6 +573,23 @@ time; a planned restart can be cancelled until it starts.
 - **Windows: close applications (`/f`).** `shutdown.exe /r /t 15` is used, with `/f` when *Close applications that block the restart* is ticked. The default is **on** and is remembered **per machine**
   (*Remember for this machine*), so a workstation can be set to off. Linux has no such option.
 - Restarts are planned by administrators only; operators and viewers see the state. Every plan and cancel is in the audit log.
+
+### Standalone Windows computers
+
+Under **Patch Management → Standalone computers** administrators add Windows servers and workstations that are not guests of a hypervisor: name, host or IP,
+type (**Server** or **Workstation**), the user name and password of a local or domain administrator, the port and **Use HTTPS**. They are checked, patched
+(you choose the updates, the install runs as a SYSTEM task) and restarted exactly like a hypervisor guest.
+
+- **Type decides the `/f` default.** A server closes applications that block a restart by default, a workstation does not; the setting is per computer and can be changed in the form or in the restart panel.
+- **Test connection** logs in, shows the computer name and Windows version, whether the account is an administrator and whether the Windows Update service exists. When it fails it says why in plain words
+  (wrong password or Basic authentication off, nothing listening, firewall, name does not resolve, HTTP/HTTPS mismatch).
+- **Preparing the computer.** *How to prepare the computer* in the form shows the PowerShell to run once as administrator: for HTTP (port 5985) `Enable-PSRemoting`, Basic authentication and unencrypted
+  traffic; for **HTTPS (port 5986)** a self-signed certificate, an HTTPS listener and a firewall rule. InfraLoom signs in with Basic authentication, so prefer HTTPS where you can; it does **not verify the certificate** of the computer.
+  A local (non-domain) account is not an administrator over the network unless `LocalAccountTokenFilterPolicy` is 1 — the test warns about this.
+- **HTTPS for hypervisor guests too.** The *Credentials* form of a Windows VM has an HTTPS option as well.
+- Passwords are stored in the encrypted database and are never sent back to the browser; leaving the field empty keeps the saved one. Adding, changing and deleting computers is administrators only; every change is in the audit log.
+  Deleting a computer deletes its patch history.
+- Only Windows over WinRM is supported for now; the table (`machines`) also has room for Linux over SSH.
 
 ### Patch Management and the management SSH key
 

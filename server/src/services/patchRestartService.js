@@ -32,6 +32,11 @@ function getForceClose(connectionId, vmid) {
   const row = db.prepare('SELECT force_close FROM patch_guest_settings WHERE connection_id = ? AND vmid = ?').get(connectionId, String(vmid));
   return row ? !!row.force_close : true; // default: on (servers)
 }
+/** /f for a run's machine: a standalone machine carries its own setting, a hypervisor guest uses patch_guest_settings. */
+function forceFor(run) {
+  if (run.machine_id) { const m = db.prepare('SELECT force_close FROM machines WHERE id = ?').get(run.machine_id); return m ? !!m.force_close : true; }
+  return getForceClose(run.connection_id, run.vmid);
+}
 function setForceClose(connectionId, vmid, value) {
   db.prepare(`INSERT INTO patch_guest_settings (connection_id, vmid, force_close, updated_at) VALUES (?,?,?,datetime('now'))
               ON CONFLICT(connection_id, vmid) DO UPDATE SET force_close = excluded.force_close, updated_at = datetime('now')`)
@@ -46,11 +51,13 @@ function scheduleRestart(runId, { at, force, by }, now = Date.now()) {
   if (!run) throw fail(404, 'Not found');
   if (!['completed', 'up_to_date'].includes(run.status)) throw fail(400, `A restart can only be planned after a finished run (status: ${run.status})`);
   if (!['debian', 'rhel', 'alpine', 'windows'].includes(run.os_family)) throw fail(400, 'Restart is not supported for this machine type');
-  const busy = db.prepare(`SELECT id FROM patch_runs WHERE connection_id = ? AND vmid = ? AND restart_state IN ('scheduled','running','waiting')`).get(run.connection_id, run.vmid);
+  const busy = (run.machine_id
+    ? db.prepare(`SELECT id FROM patch_runs WHERE machine_id = ? AND restart_state IN ('scheduled','running','waiting')`).get(run.machine_id)
+    : db.prepare(`SELECT id FROM patch_runs WHERE connection_id = ? AND vmid = ? AND restart_state IN ('scheduled','running','waiting')`).get(run.connection_id, run.vmid));
   if (busy) throw fail(409, `A restart is already planned or running for this machine (run #${busy.id})`);
   const when = at == null ? { iso: new Date(now).toISOString() } : parseWhen(at, now);
   if (when.error) throw fail(400, when.error);
-  const useForce = run.os_family === 'windows' ? (typeof force === 'boolean' ? force : getForceClose(run.connection_id, run.vmid)) : null;
+  const useForce = run.os_family === 'windows' ? (typeof force === 'boolean' ? force : forceFor(run)) : null;
   set(run.id, {
     restart_state: 'scheduled', restart_at: when.iso, restart_by: by || null, restart_force: useForce == null ? null : useForce ? 1 : 0,
     restart_boot_before: null, restart_started_at: null, restart_finished_at: null, restart_downtime_s: null, restart_note: null,
@@ -70,7 +77,7 @@ function cancelRestart(runId) {
 
 // ── doing it ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 function execFor(run, conn) {
-  return (command, opts = {}) => patchService.execFor(conn, run.guest_type, run.node, run.vmid, command, { timeoutMs: 30000, osFamily: run.os_family, guestHost: run.guest_host, ...opts });
+  return (command, opts = {}) => patchService.execFor(conn.machine ? null : conn, run.guest_type, run.node, run.vmid, command, { timeoutMs: 30000, osFamily: run.os_family, guestHost: run.guest_host, ...opts });
 }
 
 function finish(run, state, note, extra = {}) {
@@ -109,7 +116,7 @@ async function executeRestart(runId, deps = {}) {
   let run = get(runId);
   try {
     if (!run || run.restart_state !== 'scheduled') return;
-    const conn = db.prepare('SELECT * FROM hypervisor_connections WHERE id = ?').get(run.connection_id);
+    const conn = run.machine_id ? { machine: true } : db.prepare('SELECT * FROM hypervisor_connections WHERE id = ?').get(run.connection_id);
     const exec = deps.exec || (conn ? execFor(run, conn) : null);
     if (!exec) return finish(run, 'failed', 'The hypervisor connection no longer exists.');
     set(run.id, { restart_state: 'running', restart_started_at: new Date().toISOString() });
@@ -163,7 +170,7 @@ function resume(deps = {}) {
   for (const run of db.prepare("SELECT * FROM patch_runs WHERE restart_state IN ('running','waiting')").all()) {
     if (active.has(run.id)) continue;
     if (run.restart_state === 'running' || !run.restart_boot_before) { finish(run, 'failed', 'InfraLoom was restarted while this restart was starting; check the machine.'); continue; }
-    const conn = db.prepare('SELECT * FROM hypervisor_connections WHERE id = ?').get(run.connection_id);
+    const conn = run.machine_id ? { machine: true } : db.prepare('SELECT * FROM hypervisor_connections WHERE id = ?').get(run.connection_id);
     const exec = deps.exec || (conn ? execFor(run, conn) : null);
     if (!exec) { finish(run, 'failed', 'The hypervisor connection no longer exists.'); continue; }
     active.add(run.id);

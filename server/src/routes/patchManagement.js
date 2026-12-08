@@ -6,6 +6,7 @@ const { requireAuth, requireRole } = require('../middleware/auth');
 const { writeAuditLog } = require('../middleware/audit');
 const patchService = require('../services/patchService');
 const restartService = require('../services/patchRestartService');
+const { winrmHint, SETUP_HTTP, SETUP_HTTPS, PROBE_SCRIPT, parseProbe } = require('../lib/winrmHints');
 const { resolveSelection } = require('../lib/patchSelect');
 const proxmox = require('../lib/proxmoxClient');
 const hyperv = require('../lib/hypervClient');
@@ -29,6 +30,61 @@ function shapeRun(r) {
     reboot_required: r.reboot_required == null ? null : !!r.reboot_required,
     restart_force: r.restart_force == null ? null : !!r.restart_force,
   };
+}
+
+/** A machine as the client sees it: never the password. */
+function shapeMachine(m) {
+  const { password, ...rest } = m;
+  return { ...rest, use_https: !!m.use_https, force_close: !!m.force_close, has_password: !!password };
+}
+function lastRunSummary(lastRun) {
+  if (!lastRun) return null;
+  const packages = JSON.parse(lastRun.packages_affected || '[]');
+  return {
+    id: lastRun.id, status: lastRun.status, os_family: lastRun.os_family, packages: packages.length, installed: (parseJson(lastRun.selected_packages) || packages).length,
+    reboot_required: lastRun.reboot_required == null ? null : !!lastRun.reboot_required, checked_at: lastRun.created_at, restart_state: lastRun.restart_state || null, restart_at: lastRun.restart_at || null,
+  };
+}
+
+const HOST_RE = /^[A-Za-z0-9]([A-Za-z0-9._-]{0,251}[A-Za-z0-9])?$/;
+/** Checks the fields of a machine. `partial` = an update (only given fields are checked). Returns { error } or { values }. */
+function validateMachine(body, partial) {
+  const b = body || {};
+  const v = {};
+  const has = (k) => b[k] !== undefined;
+  if (!partial || has('name')) {
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    if (!name || name.length > 100) return { error: 'A name of 1 to 100 characters is required.' };
+    v.name = name;
+  }
+  if (!partial || has('host')) {
+    const host = typeof b.host === 'string' ? b.host.trim() : '';
+    if (!HOST_RE.test(host)) return { error: 'A host name or IP address is required (letters, digits, dots and dashes).' };
+    v.host = host;
+  }
+  if (!partial || has('kind')) {
+    const kind = b.kind === undefined ? 'server' : b.kind;
+    if (!['server', 'workstation'].includes(kind)) return { error: 'kind must be "server" or "workstation".' };
+    v.kind = kind;
+  }
+  if (has('use_https')) { if (typeof b.use_https !== 'boolean') return { error: 'use_https must be true or false.' }; v.use_https = b.use_https ? 1 : 0; }
+  if (has('port')) {
+    const port = Number(b.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return { error: 'port must be a number from 1 to 65535.' };
+    v.port = port;
+  }
+  if (has('username')) {
+    const u = typeof b.username === 'string' ? b.username.trim() : '';
+    if (!u || u.length > 200) return { error: 'A user name is required.' };
+    v.username = u;
+  } else if (!partial) return { error: 'A user name is required.' };
+  if (has('password')) {
+    if (typeof b.password !== 'string' || b.password.length > 500) return { error: 'The password must be text.' };
+    if (b.password !== '' && b.password !== '***') v.password = b.password; // empty or *** = keep the saved one
+  } else if (!partial) return { error: 'A password is required.' };
+  if (has('force_close')) { if (typeof b.force_close !== 'boolean') return { error: 'force_close must be true or false.' }; v.force_close = b.force_close ? 1 : 0; }
+  if (has('notes')) { if (b.notes != null && (typeof b.notes !== 'string' || b.notes.length > 1000)) return { error: 'notes must be text of at most 1000 characters.' }; v.notes = b.notes || null; }
+  return { values: v };
 }
 
 
@@ -80,7 +136,7 @@ router.get('/overview', async (req, res) => {
   const allRuns = db.prepare('SELECT * FROM patch_runs ORDER BY created_at DESC').all();
   const latestByGuest = new Map();
   for (const r of allRuns) {
-    const key = `${r.connection_id}:${r.node}:${r.vmid}`;
+    const key = r.machine_id ? `machine:${r.machine_id}` : `${r.connection_id}:${r.node}:${r.vmid}`;
     if (!latestByGuest.has(key)) latestByGuest.set(key, r);
   }
 
@@ -102,7 +158,8 @@ router.get('/overview', async (req, res) => {
     return val;
   });
 
-  res.json({ connections: output });
+  const machines = db.prepare('SELECT * FROM machines ORDER BY name COLLATE NOCASE').all().map((m) => ({ ...shapeMachine(m), lastRun: lastRunSummary(latestByGuest.get(`machine:${m.id}`)) }));
+  res.json({ connections: output, machines });
 });
 
 // GET /api/patch-management/connections/:id/guests — running QEMU+LXC guests eligible for patching
@@ -134,6 +191,94 @@ router.get('/connections/:id/guests', async (req, res) => {
     res.json({ guests });
   } catch (err) {
     res.status(500).json({ error: err.message });
+  }
+});
+
+
+// ── standalone machines ──
+
+// GET /api/patch-management/machines/setup-help — the PowerShell that prepares a Windows machine for WinRM
+router.get('/machines/setup-help', (req, res) => res.json({ http: SETUP_HTTP, https: SETUP_HTTPS }));
+
+router.get('/machines', (req, res) => {
+  res.json({ machines: db.prepare('SELECT * FROM machines ORDER BY name COLLATE NOCASE').all().map(shapeMachine) });
+});
+
+router.post('/machines', requireRole('superadmin', 'admin'), (req, res) => {
+  const { error, values: v } = validateMachine(req.body, false);
+  if (error) return res.status(400).json({ error });
+  const useHttps = v.use_https || 0;
+  const row = {
+    name: v.name, host: v.host, kind: v.kind, use_https: useHttps, port: v.port || (useHttps ? 5986 : 5985), username: v.username, password: v.password || '',
+    force_close: v.force_close !== undefined ? v.force_close : v.kind === 'server' ? 1 : 0, notes: v.notes || null,
+  };
+  if (!row.password) return res.status(400).json({ error: 'A password is required.' });
+  try {
+    const r = db.prepare(`INSERT INTO machines (name, host, kind, use_https, port, username, password, force_close, notes) VALUES (@name,@host,@kind,@use_https,@port,@username,@password,@force_close,@notes)`).run(row);
+    writeAuditLog({ user_id: req.user.id, username: req.user.username, action: 'patch.machine_create', module: 'patch_management', entity_id: r.lastInsertRowid, details: { name: row.name, host: row.host, kind: row.kind, https: !!useHttps }, ip_address: req.ip });
+    res.status(201).json({ machine: shapeMachine(db.prepare('SELECT * FROM machines WHERE id = ?').get(r.lastInsertRowid)) });
+  } catch (err) {
+    if (/UNIQUE/i.test(err.message)) return res.status(409).json({ error: 'A machine with this name already exists.' });
+    throw err;
+  }
+});
+
+router.put('/machines/:id', requireRole('superadmin', 'admin'), (req, res) => {
+  const cur = db.prepare('SELECT * FROM machines WHERE id = ?').get(req.params.id);
+  if (!cur) return res.status(404).json({ error: 'Not found' });
+  const { error, values: v } = validateMachine(req.body, true);
+  if (error) return res.status(400).json({ error });
+  // Switching HTTPS on or off without naming a port moves the port with it, as long as it still has the old default.
+  if (v.use_https !== undefined && v.port === undefined && cur.port === (cur.use_https ? 5986 : 5985)) v.port = v.use_https ? 5986 : 5985;
+  const keys = Object.keys(v);
+  if (!keys.length) return res.json({ machine: shapeMachine(cur) });
+  try {
+    db.prepare(`UPDATE machines SET ${keys.map((k) => `${k} = @${k}`).join(', ')}, updated_at = datetime('now') WHERE id = @id`).run({ ...v, id: cur.id });
+  } catch (err) {
+    if (/UNIQUE/i.test(err.message)) return res.status(409).json({ error: 'A machine with this name already exists.' });
+    throw err;
+  }
+  writeAuditLog({ user_id: req.user.id, username: req.user.username, action: 'patch.machine_update', module: 'patch_management', entity_id: cur.id, details: { fields: keys.filter((k) => k !== 'password'), password_changed: keys.includes('password') }, ip_address: req.ip });
+  res.json({ machine: shapeMachine(db.prepare('SELECT * FROM machines WHERE id = ?').get(cur.id)) });
+});
+
+router.delete('/machines/:id', requireRole('superadmin', 'admin'), (req, res) => {
+  const cur = db.prepare('SELECT * FROM machines WHERE id = ?').get(req.params.id);
+  if (!cur) return res.status(404).json({ error: 'Not found' });
+  db.prepare('DELETE FROM machines WHERE id = ?').run(cur.id); // its patch runs go with it
+  writeAuditLog({ user_id: req.user.id, username: req.user.username, action: 'patch.machine_delete', module: 'patch_management', entity_id: cur.id, details: { name: cur.name, host: cur.host }, ip_address: req.ip });
+  res.json({ ok: true });
+});
+
+// POST /api/patch-management/machines/:id/test — can InfraLoom log in, is it an administrator, is the update service there
+router.post('/machines/:id/test', requireRole('superadmin', 'admin'), async (req, res) => {
+  const m = db.prepare('SELECT * FROM machines WHERE id = ?').get(req.params.id);
+  if (!m) return res.status(404).json({ error: 'Not found' });
+  const started = Date.now();
+  try {
+    const r = await patchService.runWinrm(patchService.machineCreds(m), PROBE_SCRIPT, { timeoutMs: 30000 });
+    const info = parseProbe(r.stdout);
+    if (!info) return res.json({ ok: false, error: 'The machine answered, but not as expected.', hint: 'Is this a Windows machine with PowerShell?', ms: Date.now() - started });
+    const warnings = [];
+    if (!info.admin) warnings.push('This account is not an administrator on the machine — Windows Update needs one. For a local (non-domain) account Windows also limits remote administrators: set LocalAccountTokenFilterPolicy to 1 under HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System, or use the built-in Administrator or a domain account.');
+    if (info.updateService === 'missing') warnings.push('The Windows Update service was not found on this machine.');
+    res.json({ ok: true, ...info, warnings, ms: Date.now() - started });
+  } catch (err) {
+    res.json({ ok: false, error: err.message.slice(0, 300), hint: winrmHint(err.message, { https: !!m.use_https, port: m.port }), ms: Date.now() - started });
+  }
+});
+
+// POST /api/patch-management/machines/:id/dry-run
+router.post('/machines/:id/dry-run', requireRole('superadmin', 'admin', 'operator'), async (req, res) => {
+  const m = db.prepare('SELECT * FROM machines WHERE id = ?').get(req.params.id);
+  if (!m) return res.status(404).json({ error: 'Not found' });
+  if (m.os_family !== 'windows') return res.status(400).json({ error: 'Only Windows machines can be checked so far.' });
+  try {
+    const run = await patchService.runDryRun({ machineId: m.id, node: 'machine', guestType: 'machine', vmid: String(m.id), vmName: m.name, guestHost: m.host, triggeredBy: req.user.username });
+    writeAuditLog({ user_id: req.user.id, username: req.user.username, action: 'patch.dry_run', module: 'patch_management', entity_id: run.id, details: { machine: m.name, os_family: run.os_family }, ip_address: req.ip });
+    res.json({ run: shapeRun(run) });
+  } catch (err) {
+    res.status(500).json({ error: err.message, hint: winrmHint(err.message, { https: !!m.use_https, port: m.port }) });
   }
 });
 

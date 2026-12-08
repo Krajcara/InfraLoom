@@ -49,7 +49,23 @@ function resolveGuestSshCreds(conn, vmid, guestHost) {
  * used to manage the VM (Start-VM etc.). */
 function resolveGuestWinrmCreds(conn, vmid, guestHost) {
   const row = db.prepare('SELECT * FROM guest_winrm_credentials WHERE connection_id = ? AND vmid = ?').get(conn.id, String(vmid));
-  return { url: row?.host || guestHost, port: row?.port || 5985, username: row?.username, password: row?.password };
+  return { url: row?.host || guestHost, port: row?.port || (row?.use_https ? 5986 : 5985), username: row?.username, password: row?.password, winrm_https: !!row?.use_https };
+}
+
+/** Where a standalone machine (not a hypervisor guest) is reached. */
+function machineCreds(machine) {
+  return { url: machine.host, port: machine.port || (machine.use_https ? 5986 : 5985), username: machine.username, password: machine.password, winrm_https: !!machine.use_https };
+}
+const getMachine = (id) => db.prepare('SELECT * FROM machines WHERE id = ?').get(id);
+
+/** Runs a PowerShell script over WinRM with the given credentials; a failure is an Error (executeScript itself never throws). */
+function runWinrm(creds, command, opts = {}) {
+  if (!creds.username || !creds.password) throw new Error('No saved WinRM credentials for this Windows machine');
+  return winrmExecuteScript(creds, command, Math.round((opts.timeoutMs || 60000) / 1000)).then((r) => {
+    if (r.exitCode !== 0) throw new Error(r.stderr || `WinRM command failed (exit ${r.exitCode})`);
+    if (opts.onOutput) opts.onOutput(r.stdout);
+    return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
+  });
 }
 
 /** Runs a command in a Windows guest via WinRM directly to its own IP,
@@ -63,14 +79,17 @@ function execWindowsGuest(conn, vmid, command, opts) {
   if (!creds.username || !creds.password) {
     throw new Error('No saved WinRM credentials for this Windows guest — set them from the "Credentials" button next to it in Patch Management');
   }
-  return winrmExecuteScript(creds, command, Math.round((opts.timeoutMs || 60000) / 1000)).then((r) => {
-    if (r.exitCode !== 0) throw new Error(r.stderr || `WinRM command failed (exit ${r.exitCode})`);
-    if (opts.onOutput) opts.onOutput(r.stdout);
-    return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
-  });
+  return runWinrm(creds, command, opts);
 }
 
 function execFor(conn, guestType, node, vmid, command, opts = {}) {
+  if (guestType === 'machine') {
+    // A standalone machine: `vmid` is its id in the machines table. Only Windows over WinRM so far.
+    const machine = getMachine(vmid);
+    if (!machine) throw new Error('This machine no longer exists');
+    if (machine.os_family !== 'windows' || machine.connection !== 'winrm') throw new Error('Only Windows machines (WinRM) can be patched so far');
+    return runWinrm(machineCreds(machine), command, opts);
+  }
   if (guestType === 'qemu') {
     // OS detection still goes through the guest agent (getOsInfo) regardless
     // — only the actual patch commands for Windows are redirected to WinRM.
@@ -142,10 +161,10 @@ const DRY_RUN_COMMANDS = {
 
 /** Runs the dry-run simulation and stores a patch_runs row in
  * 'awaiting_approval' with the package snapshot. Never mutates the guest. */
-async function runDryRun({ connectionId, conn, node, guestType, vmid, vmName, guestHost, hintOs, triggeredBy }, deps = {}) {
+async function runDryRun({ connectionId, machineId = null, conn, node, guestType, vmid, vmName, guestHost, hintOs, triggeredBy }, deps = {}) {
   // deps.exec / deps.osFamily let a test run the whole check against a fake machine; in production both come from the real transport.
   const run = deps.exec || ((command, opts) => execFor(conn, guestType, node, vmid, command, opts));
-  const osFamily = deps.osFamily || await detectOsFamily(conn, guestType, node, vmid, hintOs);
+  const osFamily = deps.osFamily || (guestType === 'machine' ? 'windows' : await detectOsFamily(conn, guestType, node, vmid, hintOs));
 
   const cmd = DRY_RUN_COMMANDS[osFamily];
   const r = await run(cmd, { timeoutMs: osFamily === 'windows' ? 240000 : 120000, osFamily, guestHost });
@@ -169,10 +188,10 @@ async function runDryRun({ connectionId, conn, node, guestType, vmid, vmName, gu
 
   const row = db
     .prepare(
-      `INSERT INTO patch_runs (connection_id, node, guest_type, vmid, vm_name, guest_host, os_family, status, packages_affected, held_back, dry_run_output, triggered_by, completed_at)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,${status === 'up_to_date' ? "datetime('now')" : 'NULL'})`
+      `INSERT INTO patch_runs (connection_id, machine_id, node, guest_type, vmid, vm_name, guest_host, os_family, status, packages_affected, held_back, dry_run_output, triggered_by, completed_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,${status === 'up_to_date' ? "datetime('now')" : 'NULL'})`
     )
-    .run(connectionId, node, guestType, String(vmid), vmName || null, guestHost || null, osFamily, status, JSON.stringify(packages), held.length ? JSON.stringify(held) : null, r.stdout.slice(-20000), triggeredBy);
+    .run(machineId ? null : connectionId, machineId || null, node, guestType, String(vmid), vmName || null, guestHost || null, osFamily, status, JSON.stringify(packages), held.length ? JSON.stringify(held) : null, r.stdout.slice(-20000), triggeredBy);
 
   if (seen && seen.complete) {
     db.prepare('UPDATE patch_runs SET reboot_required = ?, reboot_packages = ?, blockers = ? WHERE id = ?').run(
@@ -267,8 +286,8 @@ async function applyPatches(runId, approvedBy, options = {}, deps = {}) {
   // Which of the pending updates to install (throws with .status 400 when the selection is empty or not part of this check).
   const selection = resolveSelection(run.os_family, JSON.parse(run.packages_affected || '[]'), options.selected);
 
-  const conn = db.prepare('SELECT * FROM hypervisor_connections WHERE id = ?').get(run.connection_id);
-  if (!conn) throw new Error('Hypervisor connection no longer exists');
+  const conn = run.machine_id ? null : db.prepare('SELECT * FROM hypervisor_connections WHERE id = ?').get(run.connection_id);
+  if (!conn && !run.machine_id) throw new Error('Hypervisor connection no longer exists');
 
   db.prepare("UPDATE patch_runs SET status='running', approved_by=?, started_at=datetime('now'), selected_packages=? WHERE id=?")
     .run(approvedBy, selection.all ? null : JSON.stringify(selection.ids), runId);
@@ -343,4 +362,4 @@ function cancelRun(runId) {
   db.prepare("UPDATE patch_runs SET status='cancelled', completed_at=datetime('now') WHERE id=? AND status='awaiting_approval'").run(runId);
 }
 
-module.exports = { runDryRun, applyPatches, applyOnGuest, cancelRun, detectOsFamily, resolveSshCreds, resolveGuestSshCreds, execFor };
+module.exports = { runDryRun, applyPatches, applyOnGuest, cancelRun, detectOsFamily, resolveSshCreds, resolveGuestSshCreds, execFor, machineCreds, runWinrm };

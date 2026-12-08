@@ -3166,3 +3166,10 @@ a.cab-btn:hover { background: #1f57d6; }
 .patch-restart-force { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; flex-wrap: wrap; font-size: 13px; text-align: left; }
 .patch-restart-force input[type=checkbox] { width: auto; margin: 0; flex: none; }
 .patch-restart-actions input[type=datetime-local] { padding: 4px 6px; border-radius: 6px; border: 1px solid var(--border, #334155); background: transparent; color: inherit; }
+
+.patch-machine-form { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.patch-machine-form .form-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.patch-machine-test { padding: 8px 12px; border-radius: 8px; font-size: 13px; }
+.patch-machine-test-ok { border: 1px solid #22c55e; background: rgba(34, 197, 94, 0.08); }
+.patch-machine-test-bad { border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.08); }
+.patch-machine-help pre { background: rgba(0, 0, 0, 0.3); padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; user-select: all; }

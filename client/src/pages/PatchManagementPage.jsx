@@ -13,6 +13,7 @@ export default function PatchManagementPage() {
   const canApprove = ['superadmin', 'admin'].includes(user?.role);
 
   const [overview, setOverview] = useState(null);
+  const [machines, setMachines] = useState([]);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [activeRun, setActiveRun] = useState(null);
@@ -24,6 +25,7 @@ export default function PatchManagementPage() {
     try {
       const d = await api.get('/patch-management/overview');
       setOverview(d.connections);
+      setMachines(d.machines || []);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -67,6 +69,17 @@ export default function PatchManagementPage() {
     }
   }
 
+  async function checkMachine(machine) {
+    setError(null);
+    try {
+      const d = await api.post(`/patch-management/machines/${machine.id}/dry-run`, {});
+      setActiveRun(d.run);
+      load();
+    } catch (err) {
+      setError(err.body?.hint ? `${err.message} — ${err.body.hint}` : err.message);
+    }
+  }
+
   function openLastRun(run) {
     api.get(`/patch-management/runs/${run.id}`).then((d) => setActiveRun(d.run));
   }
@@ -92,7 +105,7 @@ export default function PatchManagementPage() {
 
       {loading && !overview && <p className="muted">Loading...</p>}
 
-      {overview?.length === 0 && <p className="muted">No hypervisor connections yet — add one under Hypervisors first.</p>}
+      {overview?.length === 0 && machines.length === 0 && <p className="muted">No hypervisor connections yet — add one under Hypervisors first, or add a standalone computer below.</p>}
 
       {overview?.map((conn) => (
         <ConnectionSection
@@ -105,6 +118,10 @@ export default function PatchManagementPage() {
           onOpenRun={openLastRun}
         />
       ))}
+
+      {overview && (
+        <MachinesSection machines={machines} canRun={canRun} canApprove={canApprove} onCheck={checkMachine} onOpenRun={openLastRun} onChanged={load} />
+      )}
 
       {activeRun && (
         <ActiveRunPanel
@@ -228,6 +245,167 @@ function NodeSection({ conn, node, canRun, onCheckGuest, onCheckAll, onOpenRun }
   );
 }
 
+/** Standalone computers: machines that are not guests of a hypervisor, reached directly over WinRM. */
+function MachinesSection({ machines, canRun, canApprove, onCheck, onOpenRun, onChanged }) {
+  const [editing, setEditing] = useState(null); // null | 'new' | machine id
+  const [tests, setTests] = useState({});       // machine id -> result of "Test connection"
+  const [open, setOpen] = useState(true);
+
+  async function test(m) {
+    setTests((t) => ({ ...t, [m.id]: { busy: true } }));
+    try {
+      const r = await api.post(`/patch-management/machines/${m.id}/test`, {});
+      setTests((t) => ({ ...t, [m.id]: r }));
+    } catch (e) {
+      setTests((t) => ({ ...t, [m.id]: { ok: false, error: e.message } }));
+    }
+  }
+
+  return (
+    <section className="card" data-testid="machines-section">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <button className="hv-node-header hv-node-header-clickable" style={{ flex: 1 }} onClick={() => setOpen(!open)}>
+          <ChevronRight size={16} className={`hv-node-chevron${open ? ' open' : ''}`} />
+          <strong>Standalone computers</strong>
+          <span className="muted">{machines.length} computer(s) · Windows over WinRM</span>
+        </button>
+        {canApprove && <button className="btn-link" onClick={() => { setOpen(true); setEditing('new'); }}>Add computer</button>}
+      </div>
+      {open && (
+        <>
+          {machines.length === 0 && editing !== 'new' && <p className="muted">No standalone computers yet. Add a Windows server or workstation to check and install its updates from here.</p>}
+          {editing === 'new' && <MachineForm onDone={() => { setEditing(null); onChanged(); }} onCancel={() => setEditing(null)} />}
+          {machines.length > 0 && (
+            <table className="table">
+              <tbody>
+                {machines.map((m) => (
+                  <Fragment key={m.id}>
+                    <tr>
+                      <td>
+                        <span className="hv-type-badge hv-type-vm">{m.kind === 'server' ? 'Server' : 'PC'}</span> {m.name}{' '}
+                        <span className="muted">{m.host}:{m.port}{m.use_https ? ' · HTTPS' : ''}</span>
+                      </td>
+                      <td><GuestStatusBadge lastRun={m.lastRun} /></td>
+                      <td className="actions">
+                        {m.lastRun && <button className="btn-link" onClick={() => onOpenRun(m.lastRun)}>View</button>}
+                        {canApprove && <button className="btn-link" onClick={() => test(m)} disabled={tests[m.id]?.busy}>{tests[m.id]?.busy ? 'Testing...' : 'Test connection'}</button>}
+                        {canApprove && <button className="btn-link" onClick={() => setEditing(editing === m.id ? null : m.id)}>{editing === m.id ? 'Cancel' : 'Edit'}</button>}
+                        {canRun && <button className="icon-btn" title="Check for updates" onClick={() => onCheck(m)}><Play size={13} /></button>}
+                      </td>
+                    </tr>
+                    {tests[m.id] && !tests[m.id].busy && (
+                      <tr><td colSpan={3}><MachineTestResult r={tests[m.id]} /></td></tr>
+                    )}
+                    {editing === m.id && (
+                      <tr><td colSpan={3}><MachineForm machine={m} onDone={() => { setEditing(null); setTests((t) => { const n = { ...t }; delete n[m.id]; return n; }); onChanged(); }} onCancel={() => setEditing(null)} /></td></tr>
+                    )}
+                  </Fragment>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function MachineTestResult({ r }) {
+  if (r.ok) {
+    return (
+      <div className="patch-machine-test patch-machine-test-ok" data-testid="machine-test-result">
+        <strong>Connected</strong> to {r.computer} — {r.os} ({r.version}); Windows Update service: {r.updateService}. <span className="muted">{r.ms} ms</span>
+        {r.warnings?.map((w) => <p key={w} className="error">{w}</p>)}
+      </div>
+    );
+  }
+  return (
+    <div className="patch-machine-test patch-machine-test-bad" data-testid="machine-test-result">
+      <strong>Could not connect:</strong> {r.error}
+      {r.hint && <p>{r.hint}</p>}
+    </div>
+  );
+}
+
+function MachineForm({ machine, onDone, onCancel }) {
+  const isNew = !machine;
+  const [f, setF] = useState(() => ({
+    name: machine?.name || '', host: machine?.host || '', kind: machine?.kind || 'server', username: machine?.username || '', password: '',
+    use_https: !!machine?.use_https, port: machine?.port || 5985, force_close: machine ? !!machine.force_close : true, notes: machine?.notes || '',
+  }));
+  const [forceTouched, setForceTouched] = useState(!!machine);
+  const [portTouched, setPortTouched] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(null);
+  const [help, setHelp] = useState(null);
+  const [showHelp, setShowHelp] = useState(false);
+  const set = (patch) => setF((x) => ({ ...x, ...patch }));
+
+  function setKind(kind) { set({ kind, ...(forceTouched ? {} : { force_close: kind === 'server' }) }); }
+  function setHttps(on) { set({ use_https: on, ...(portTouched ? {} : { port: on ? 5986 : 5985 }) }); }
+  useEffect(() => {
+    if (showHelp && !help) api.get('/patch-management/machines/setup-help').then(setHelp).catch(() => {});
+  }, [showHelp, help]);
+
+  async function save(e) {
+    e.preventDefault();
+    setSaving(true); setError(null);
+    try {
+      const body = { ...f, port: Number(f.port), name: f.name.trim(), host: f.host.trim(), username: f.username.trim() };
+      if (!isNew && !body.password) delete body.password;
+      if (isNew) await api.post('/patch-management/machines', body);
+      else await api.put(`/patch-management/machines/${machine.id}`, body);
+      onDone();
+    } catch (err) { setError(err.message); } finally { setSaving(false); }
+  }
+  async function remove() {
+    if (!window.confirm(`Delete ${machine.name}? Its patch history is deleted with it.`)) return;
+    try { await api.del(`/patch-management/machines/${machine.id}`); onDone(); } catch (err) { setError(err.message); }
+  }
+
+  return (
+    <form className="patch-cred-form patch-machine-form" onSubmit={save} autoComplete="off" data-testid="machine-form">
+      {error && <p className="error">{error}</p>}
+      <div className="form-row">
+        <label>Name<input value={f.name} onChange={(e) => set({ name: e.target.value })} required /></label>
+        <label>Host or IP<input value={f.host} onChange={(e) => set({ host: e.target.value })} required placeholder="pc-reception or 192.168.0.50" /></label>
+        <label>Type
+          <select value={f.kind} onChange={(e) => setKind(e.target.value)}>
+            <option value="server">Server</option>
+            <option value="workstation">Workstation</option>
+          </select>
+        </label>
+      </div>
+      <div className="form-row">
+        <label>Username<input value={f.username} onChange={(e) => set({ username: e.target.value })} required autoComplete="off" name="machine_user" /></label>
+        <label>Password<input type="password" value={f.password} onChange={(e) => set({ password: e.target.value })} required={isNew} placeholder={isNew ? '' : 'unchanged'} autoComplete="new-password" name="machine_pass" /></label>
+        <label>Port<input value={f.port} onChange={(e) => { setPortTouched(true); set({ port: e.target.value }); }} /></label>
+      </div>
+      <div className="form-row">
+        <label className="patch-restart-force"><input type="checkbox" checked={f.use_https} onChange={(e) => setHttps(e.target.checked)} /> Use HTTPS (port 5986)</label>
+        <label className="patch-restart-force"><input type="checkbox" checked={f.force_close} onChange={(e) => { setForceTouched(true); set({ force_close: e.target.checked }); }} /> Close applications that block a restart (/f)</label>
+      </div>
+      <p className="muted">Servers default to closing applications on restart, workstations do not. HTTPS encrypts the login; the machine's certificate is not verified.</p>
+      <div className="form-row">
+        <label style={{ flex: 1 }}>Notes<input value={f.notes} onChange={(e) => set({ notes: e.target.value })} /></label>
+      </div>
+      <div className="patch-restart-actions">
+        <button type="submit" disabled={saving}>{saving ? 'Saving...' : isNew ? 'Add computer' : 'Save'}</button>
+        <button type="button" className="btn-link" onClick={onCancel}>Cancel</button>
+        <button type="button" className="btn-link" onClick={() => setShowHelp(!showHelp)}>{showHelp ? 'Hide' : 'How to prepare the computer'}</button>
+        {!isNew && <button type="button" className="btn-link" onClick={remove}>Delete</button>}
+      </div>
+      {showHelp && (
+        <div className="patch-machine-help" data-testid="machine-help">
+          <p className="muted">Run in PowerShell <strong>as administrator</strong> on the computer. The account InfraLoom uses must be an administrator there.</p>
+          <strong>{f.use_https ? 'HTTPS (port 5986)' : 'HTTP (port 5985)'}</strong>
+          <pre>{help ? (f.use_https ? help.https : help.http) : 'Loading...'}</pre>
+        </div>
+      )}
+    </form>
+  );
+}
+
 function OsGroup({ osKey, guests, conn, node, canRun, onCheckGuest, onCheckAll, onOpenRun }) {
   const label = osKey === 'unchecked' ? 'Not yet checked' : OS_LABELS[osKey] || osKey;
   const guestList = guests.map((g) => ({ connectionId: conn.connectionId, node: node.node, type: g.type, vmid: g.vmid, name: g.name, ip: g.ip, os: g.os }));
@@ -287,7 +465,7 @@ function GuestCredentialsForm({ connectionId, guest, onSaved }) {
   const osKnown = knownOs.length > 0;
   const [credType, setCredType] = useState(knownOs.includes('windows') ? 'winrm' : 'ssh');
   const isWindows = credType === 'winrm';
-  const [form, setForm] = useState({ host: guest.ip || '', username: '', password: '', port: isWindows ? 5985 : 22 });
+  const [form, setForm] = useState({ host: guest.ip || '', username: '', password: '', port: isWindows ? 5985 : 22, use_https: false });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [pushingKey, setPushingKey] = useState(false);
@@ -298,8 +476,8 @@ function GuestCredentialsForm({ connectionId, guest, onSaved }) {
       ? `/hypervisors/connections/${connectionId}/vms/${guest.vmid}/winrm-credentials`
       : `/hypervisors/connections/${connectionId}/vms/${guest.vmid}/ssh-credentials`;
     api.get(path).then((d) => {
-      if (d.saved) setForm((f) => ({ ...f, host: d.host || f.host, username: d.username || '', port: d.port || (isWindows ? 5985 : 22) }));
-      else setForm((f) => ({ ...f, port: isWindows ? 5985 : 22 }));
+      if (d.saved) setForm((f) => ({ ...f, host: d.host || f.host, username: d.username || '', port: d.port || (isWindows ? 5985 : 22), use_https: !!d.use_https }));
+      else setForm((f) => ({ ...f, port: isWindows ? 5985 : 22, use_https: false }));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [credType]);
@@ -312,7 +490,7 @@ function GuestCredentialsForm({ connectionId, guest, onSaved }) {
       const path = isWindows
         ? `/hypervisors/connections/${connectionId}/vms/${guest.vmid}/winrm-credentials`
         : `/hypervisors/connections/${connectionId}/vms/${guest.vmid}/ssh-credentials`;
-      await api.put(path, form);
+      await api.put(path, isWindows ? { ...form, use_https: !!form.use_https } : { ...form, use_https: undefined });
       onSaved();
     } catch (err) {
       setError(err.message);
@@ -371,6 +549,9 @@ function GuestCredentialsForm({ connectionId, guest, onSaved }) {
             Port
             <input value={form.port} onChange={(e) => setForm({ ...form, port: e.target.value })} />
           </label>
+          {isWindows && (
+            <label className="patch-restart-force"><input type="checkbox" checked={!!form.use_https} onChange={(e) => setForm({ ...form, use_https: e.target.checked, port: e.target.checked && String(form.port) === '5985' ? 5986 : !e.target.checked && String(form.port) === '5986' ? 5985 : form.port })} /> HTTPS</label>
+          )}
           <button type="submit" disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
           {!isWindows && form.password && (
             <button type="button" onClick={pushKey} disabled={pushingKey}>
@@ -578,8 +759,11 @@ function RestartPanel({ run, canApprove, onChanged }) {
 
   useEffect(() => {
     if (!isWindows) return;
-    api.get(`/patch-management/guest-settings/${run.connection_id}/${run.vmid}`).then((d) => setForce(!!d.force_close)).catch(() => {});
-  }, [isWindows, run.connection_id, run.vmid]);
+    const get = run.machine_id
+      ? api.get('/patch-management/machines').then((d) => !!d.machines.find((m) => m.id === run.machine_id)?.force_close)
+      : api.get(`/patch-management/guest-settings/${run.connection_id}/${run.vmid}`).then((d) => !!d.force_close);
+    get.then(setForce).catch(() => {});
+  }, [isWindows, run.connection_id, run.machine_id, run.vmid]);
 
   const refresh = () => api.get(`/patch-management/runs/${run.id}`).then((d) => onChanged(d.run)).catch(() => {});
   useSocket({ 'patch:restart': (d) => { if (d.runId === run.id) refresh(); } });
@@ -606,7 +790,10 @@ function RestartPanel({ run, canApprove, onChanged }) {
     try { await api.post(`/patch-management/runs/${run.id}/restart/cancel`, {}); await refresh(); } catch (e) { setError(e.message); } finally { setBusy(false); }
   }
   async function remember() {
-    try { await api.put(`/patch-management/guest-settings/${run.connection_id}/${run.vmid}`, { force_close: force }); } catch (e) { setError(e.message); }
+    try {
+      if (run.machine_id) await api.put(`/patch-management/machines/${run.machine_id}`, { force_close: force });
+      else await api.put(`/patch-management/guest-settings/${run.connection_id}/${run.vmid}`, { force_close: force });
+    } catch (e) { setError(e.message); }
   }
   const customDate = custom ? new Date(custom) : null;
   const customOk = customDate && !Number.isNaN(customDate.getTime()) && customDate.getTime() > Date.now();

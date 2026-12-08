@@ -277,23 +277,24 @@ router.post('/connections/:id/vms/:vmid/ssh-credentials/reveal', requireRole('su
 router.get('/connections/:id/vms/:vmid/winrm-credentials', requireRole('superadmin', 'admin'), (req, res) => {
   const row = db.prepare('SELECT * FROM guest_winrm_credentials WHERE connection_id = ? AND vmid = ?').get(req.params.id, req.params.vmid);
   if (!row) return res.json({ saved: false });
-  res.json({ saved: true, host: row.host, port: row.port, username: row.username, hasPassword: !!row.password });
+  res.json({ saved: true, host: row.host, port: row.port, use_https: !!row.use_https, username: row.username, hasPassword: !!row.password });
 });
 
 // PUT /api/hypervisors/connections/:id/vms/:vmid/winrm-credentials
 router.put('/connections/:id/vms/:vmid/winrm-credentials', requireRole('superadmin', 'admin'), (req, res) => {
-  const { host, port, username, password } = req.body || {};
+  const { host, port, username, password, use_https } = req.body || {};
   if (!username?.trim()) return res.status(400).json({ error: 'username is required' });
+  if (use_https !== undefined && typeof use_https !== 'boolean') return res.status(400).json({ error: 'use_https must be true or false' });
 
   const existing = db.prepare('SELECT * FROM guest_winrm_credentials WHERE connection_id = ? AND vmid = ?').get(req.params.id, req.params.vmid);
   const newPassword = password && password !== '***' ? password : existing?.password || null;
 
   db.prepare(
-    `INSERT INTO guest_winrm_credentials (connection_id, vmid, host, port, username, password, updated_at)
-     VALUES (?,?,?,?,?,?,datetime('now'))
+    `INSERT INTO guest_winrm_credentials (connection_id, vmid, host, port, use_https, username, password, updated_at)
+     VALUES (?,?,?,?,?,?,?,datetime('now'))
      ON CONFLICT(connection_id, vmid) DO UPDATE SET
-       host=excluded.host, port=excluded.port, username=excluded.username, password=excluded.password, updated_at=excluded.updated_at`
-  ).run(req.params.id, req.params.vmid, host || null, port ? parseInt(port, 10) : 5985, username.trim(), newPassword);
+       host=excluded.host, port=excluded.port, use_https=excluded.use_https, username=excluded.username, password=excluded.password, updated_at=excluded.updated_at`
+  ).run(req.params.id, req.params.vmid, host || null, port ? parseInt(port, 10) : (use_https ? 5986 : 5985), use_https ? 1 : 0, username.trim(), newPassword);
 
   writeAuditLog({
     user_id: req.user.id, username: req.user.username, action: 'hypervisor.winrm_credentials_save',
