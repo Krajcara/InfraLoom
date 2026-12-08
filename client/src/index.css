@@ -3173,3 +3173,14 @@ a.cab-btn:hover { background: #1f57d6; }
 .patch-machine-test-ok { border: 1px solid #22c55e; background: rgba(34, 197, 94, 0.08); }
 .patch-machine-test-bad { border: 1px solid #ef4444; background: rgba(239, 68, 68, 0.08); }
 .patch-machine-help pre { background: rgba(0, 0, 0, 0.3); padding: 10px; border-radius: 6px; overflow-x: auto; font-size: 12px; user-select: all; }
+
+.patch-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border, #334155); margin: 8px 0 16px; }
+.patch-tab { background: none; border: none; border-bottom: 2px solid transparent; padding: 8px 14px; color: inherit; opacity: 0.7; cursor: pointer; }
+.patch-tab.active { opacity: 1; border-bottom-color: #3b82f6; font-weight: 600; }
+.patch-policy-form { display: flex; flex-direction: column; gap: 10px; padding: 14px; margin-bottom: 16px; }
+.patch-policy-form .form-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+.patch-policy-days { gap: 14px !important; }
+.patch-policy-targets { max-height: 240px; overflow: auto; border: 1px solid var(--border, #334155); border-radius: 8px; padding: 8px 12px; }
+.patch-policy-target-list { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 4px 0 8px; }
+
+.patch-policy-form button, .page-header-row > button { white-space: nowrap; }

@@ -79,7 +79,7 @@ function fakeWindows({ code = 0, polls = 3, startReply = 'STARTED:task', loseCon
 // ── the migration ──────────────────────────────────────────────────────────
 
 test('the new columns come from a numbered migration', () => {
-  assert.deepEqual(db.prepare('SELECT version FROM patch_migrations').all().map((r) => r.version), ['001_selection', '002_restart', '003_machines']);
+  assert.deepEqual(db.prepare('SELECT version FROM patch_migrations').all().map((r) => r.version), ['001_selection', '002_restart', '003_machines', '004_policies']);
   const cols = db.prepare('PRAGMA table_info(patch_runs)').all().map((c) => c.name);
   assert.ok(cols.includes('selected_packages') && cols.includes('held_back') && cols.includes('restart_state') && cols.includes('restart_downtime_s'));
 });
@@ -98,7 +98,7 @@ test('an older database keeps its patch runs when it is upgraded, and the upgrad
     INSERT INTO patch_runs (connection_id, node, guest_type, vmid, vm_name, os_family, status, packages_affected, apply_output, triggered_by, approved_by, guest_host, reboot_required, reboot_packages, failure_reason)
       VALUES (1, 'pve1', 'qemu', '100', 'box', 'debian', 'completed', '[{"name":"curl"}]', 'done', 'sasa', 'sasa', '10.0.0.5', 1, '["kernel"]', '{"code":"x"}');`);
   const { migrate } = require('../src/db/patch');
-  assert.deepEqual(migrate(old), ['001_selection', '002_restart', '003_machines']);
+  assert.deepEqual(migrate(old), ['001_selection', '002_restart', '003_machines', '004_policies']);
   assert.deepEqual(migrate(old), []);
   const r = old.prepare('SELECT * FROM patch_runs').get();
   assert.deepEqual(
@@ -117,6 +117,11 @@ test('an older database keeps its patch runs when it is upgraded, and the upgrad
   old.prepare('DELETE FROM machines WHERE id = 1').run();
   assert.equal(old.prepare('SELECT COUNT(*) n FROM patch_runs').get().n, 0);
   assert.ok(old.prepare("SELECT 1 FROM pragma_table_info('guest_winrm_credentials') WHERE name = 'use_https'").get());
+  // the policy tables exist and a result can outlive its policy
+  old.prepare("INSERT INTO patch_policies (name, schedule_type, schedule_time) VALUES ('p', 'daily', '03:00')").run();
+  old.prepare("INSERT INTO patch_policy_runs (policy_id, policy_name) VALUES (1, 'p')").run();
+  old.prepare('DELETE FROM patch_policies WHERE id = 1').run();
+  assert.equal(old.prepare('SELECT policy_id FROM patch_policy_runs').get().policy_id, null);
 });
 
 // ── the check ──────────────────────────────────────────────────────────────

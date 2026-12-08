@@ -44,7 +44,7 @@ on your network.
 | **MyIP** | Public IP lookup from several sources (the dashboard card shows the location from ip.sb, in full), IP query, DNS resolver check (UDP and DoH) |
 | **Hypervisors** | Proxmox VE, Hyper-V and VMware ESXi (7.0+) in one view: node and guest drill-down, usage history, connection health alerts, [usage thresholds](#hypervisor-usage-thresholds) (storage, RAM, CPU, disk, offline nodes), power actions, SSH web terminal |
 | **Network Scanner** | `arp-scan` device inventory, on-demand `nmap` deep scan, Wake-on-LAN, new/offline device alerts |
-| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. You choose which packages or Windows updates to install, can restart the machine now or at a time you set (e.g. midnight) with a check that it really came back, and also patches **standalone Windows computers** (servers and workstations that are not hypervisor guests) over WinRM. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
+| **Patch Management** | See pending OS updates per guest (dry run), approve, apply with live output. Debian/Ubuntu (apt), RHEL/Fedora (dnf/yum), Alpine (apk) and Windows Update, across Proxmox VMs and LXC and Hyper-V VMs. You choose which packages or Windows updates to install, can restart the machine now or at a time you set (e.g. midnight) with a check that it really came back, can run **on a schedule** (policies), and also patches **standalone Windows computers** (servers and workstations that are not hypervisor guests) over WinRM. Waits for other package managers, explains why a run failed, and tells you when a machine needs a restart — see [What a patch run does](#what-a-patch-run-does) |
 
 ### Network device health
 
@@ -279,7 +279,7 @@ back, and an amber banner on every page reminds you that alerts are muted.
 
 In-app bell with live toasts, plus Telegram, Slack, Discord, ntfy, Pushover and e-mail. Every event type
 (monitor down/up, SSL/licence/Entra expiry, new or offline network device, hypervisor unreachable, UPS on battery,
-low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching, a scheduled restart failed or was missed, the assistant's daily report and alert explanations) can be switched per channel, with quiet hours, and muted per target by a
+low battery, power restored, UPS offline/online, network device health and restarts, hypervisor usage above warning/critical level and back to normal, DMARC failures, new senders, SPF permerror, an unreadable DMARC mailbox, an expiring DMARC secret, a DMARC record that got worse, an interface that stays loaded and is back to normal, failed logins and changes of the configuration of a firewall, an attack that was stopped, a firewall that stops sending logs, patch run failed, machine needs a restart after patching, a scheduled restart failed or was missed, a patch policy finished, the assistant's daily report and alert explanations) can be switched per channel, with quiet hours, and muted per target by a
 [maintenance window](#maintenance-windows).
 
 ### Assistant
@@ -590,6 +590,26 @@ type (**Server** or **Workstation**), the user name and password of a local or d
 - Passwords are stored in the encrypted database and are never sent back to the browser; leaving the field empty keeps the saved one. Adding, changing and deleting computers is administrators only; every change is in the audit log.
   Deleting a computer deletes its patch history.
 - Only Windows over WinRM is supported for now; the table (`machines`) also has room for Linux over SSH.
+
+### Scheduled patching (policies)
+
+**Patch Management → Policies** (administrators create and change them, everybody signed in can read them and see **Results**). A policy has:
+
+- **When:** once, every day, every week (chosen weekdays), every month (a day 1–31; in a shorter month the last day) or a five-field **cron expression**. Times are the **server's** time zone (shown on the page).
+- **What:** *Check only*, *Security updates only* or *All updates*, and optionally *Restart machines that need it*. A policy that only checks cannot restart.
+- **Window and parallelism:** the window (15–720 minutes) after which no new machine is started, and how many machines at a time (1–5).
+- **Which machines:** all machines except the ones you tick, or only the ones you tick — hypervisor guests (running Proxmox and Hyper-V guests) and standalone computers.
+
+How a run behaves:
+
+- **A policy saved by an administrator is the approval.** At its time it checks every machine and, for *security* and *all*, installs and (if chosen) restarts it, exactly as a manual run would. Every install is attributed to `policy:<name>`.
+- **"Security only" exists for Debian/Ubuntu and Windows.** Other systems (RHEL family, Alpine) are **skipped and reported**, never patched with everything.
+- **The window is respected.** A machine whose turn comes after the window has closed is skipped, never started late; a restart is not started after it either.
+- **Late is missed.** If InfraLoom was not running and the run is more than 10 minutes late, it is recorded as *missed* (with a notification) and **not** done; the next occurrence is scheduled as usual. A one-time policy switches itself off after it fires.
+- **One at a time.** A machine that is already being patched or restarted is skipped; a policy that is still running is not started a second time.
+- **Results.** Every run lists, machine by machine: up to date, checked (N updates pending), patched, patched and restarted, failed (with the reason) or skipped (with the reason). Results stay when a policy is deleted.
+  A *Patch policy finished* notification summarises each run.
+- **Run now** starts a policy immediately, as configured, after a confirmation.
 
 ### Patch Management and the management SSH key
 

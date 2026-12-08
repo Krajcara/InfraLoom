@@ -3,6 +3,7 @@ import { ChevronRight, RefreshCw, Play, Check, X, Server } from 'lucide-react';
 import { api } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../hooks/useSocket';
+import { PoliciesTab, ResultsTab } from './PatchPolicies';
 
 const HYPERVISOR_TYPE_LABELS = { proxmox: 'Proxmox VE', hyperv: 'Hyper-V', esxi: 'VMware ESXi' };
 const OS_LABELS = { debian: 'Debian / Ubuntu', rhel: 'RHEL / Fedora', alpine: 'Alpine Linux', windows: 'Windows' };
@@ -12,6 +13,7 @@ export default function PatchManagementPage() {
   const canRun = ['superadmin', 'admin', 'operator'].includes(user?.role);
   const canApprove = ['superadmin', 'admin'].includes(user?.role);
 
+  const [tab, setTab] = useState('machines'); // machines | policies | results
   const [overview, setOverview] = useState(null);
   const [machines, setMachines] = useState([]);
   const [error, setError] = useState(null);
@@ -89,25 +91,33 @@ export default function PatchManagementPage() {
       <div className="page-header-row">
         <div>
           <h1>Patch Management</h1>
-          <p className="muted">Grouped by hypervisor, node, and OS. Status shown is the last known check — use "Check" to refresh it.</p>
+          <p className="muted">{tab === 'machines' ? 'Grouped by hypervisor, node, and OS. Status shown is the last known check — use "Check" to refresh it.' : tab === 'policies' ? 'Scheduled checks, installs and restarts.' : 'What each policy run did, machine by machine.'}</p>
         </div>
         <button onClick={load} disabled={loading}>
           <RefreshCw size={14} className={loading ? 'spin' : ''} /> Refresh
         </button>
       </div>
 
-      {error && <p className="error">{error}</p>}
-      {bulk && (
+      <div className="patch-tabs" role="tablist">
+        {[['machines', 'Machines'], ['policies', 'Policies'], ['results', 'Results']].map(([k, label]) => (
+          <button key={k} role="tab" aria-selected={tab === k} className={`patch-tab${tab === k ? ' active' : ''}`} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </div>
+      {tab === 'policies' && <PoliciesTab canAdmin={canApprove} />}
+      {tab === 'results' && <ResultsTab />}
+
+      {tab === 'machines' && error && <p className="error">{error}</p>}
+      {tab === 'machines' && bulk && (
         <p className="muted patch-bulk-progress">
           Checking guests... {bulk.completed}/{bulk.total}
         </p>
       )}
 
-      {loading && !overview && <p className="muted">Loading...</p>}
+      {tab === 'machines' && loading && !overview && <p className="muted">Loading...</p>}
 
-      {overview?.length === 0 && machines.length === 0 && <p className="muted">No hypervisor connections yet — add one under Hypervisors first, or add a standalone computer below.</p>}
+      {tab === 'machines' && overview?.length === 0 && machines.length === 0 && <p className="muted">No hypervisor connections yet — add one under Hypervisors first, or add a standalone computer below.</p>}
 
-      {overview?.map((conn) => (
+      {tab === 'machines' && overview?.map((conn) => (
         <ConnectionSection
           key={conn.connectionId}
           conn={conn}
@@ -119,11 +129,11 @@ export default function PatchManagementPage() {
         />
       ))}
 
-      {overview && (
+      {tab === 'machines' && overview && (
         <MachinesSection machines={machines} canRun={canRun} canApprove={canApprove} onCheck={checkMachine} onOpenRun={openLastRun} onChanged={load} />
       )}
 
-      {activeRun && (
+      {tab === 'machines' && activeRun && (
         <ActiveRunPanel
           run={activeRun}
           canApprove={canApprove}
