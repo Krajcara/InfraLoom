@@ -4,7 +4,7 @@ const express = require('express');
 const db = require('../db/database');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { writeAuditLog } = require('../middleware/audit');
-const { expiryState, normalizePeriod } = require('../lib/licenceExpiry');
+const { expiryState, normalizePeriod, pauseState } = require('../lib/licenceExpiry');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -13,13 +13,16 @@ const clean = (s) => (typeof s === 'string' ? s.replace(/\0/g, '').trim() : s);
 
 function mapLicence(l) {
   const state = expiryState(l.expiry_date, l.billing_period);
+  const pause = pauseState(l);
   return {
     ...l,
+    paused: pause.active,
+    pause_ended: pause.ended,
     assigned_to: l.assigned_to ? JSON.parse(l.assigned_to) : [],
     licence_password: l.licence_password ? '***' : null,
     days_until_expiry: state.days,
     warning_days: state.warn_days,
-    expiry_status: state.status,
+    expiry_status: pause.active ? 'paused' : state.status,
   };
 }
 
@@ -142,7 +145,7 @@ router.post('/:id/renew', requireRole('superadmin', 'admin', 'operator'), (req, 
   const { expiry_date } = req.body || {};
   if (!expiry_date) return res.status(400).json({ error: 'expiry_date is required' });
 
-  db.prepare("UPDATE licences SET expiry_date=?, updated_at=datetime('now') WHERE id=?").run(expiry_date, req.params.id);
+  db.prepare("UPDATE licences SET expiry_date=?, paused=0, paused_until=NULL, pause_reason=NULL, updated_at=datetime('now') WHERE id=?").run(expiry_date, req.params.id);
   writeAuditLog({
     user_id: req.user.id, username: req.user.username, action: 'licence.renew',
     entity_type: 'licence', entity_id: req.params.id, module: 'licences',
@@ -157,6 +160,44 @@ router.post('/:id/toggle-hidden', requireRole('superadmin', 'admin', 'operator')
   if (!l) return res.status(404).json({ error: 'Not found' });
   db.prepare('UPDATE licences SET hidden=? WHERE id=?').run(l.hidden ? 0 : 1, req.params.id);
   res.json({ ok: true, hidden: !l.hidden });
+});
+
+// POST /api/licences/:id/pause — { until?: 'YYYY-MM-DD', reason?: string }
+// Payment paused: the licence stays in the list but raises no expiry warnings (notifications,
+// status page, dashboard, assistant). Without `until` it stays paused until resumed by hand.
+router.post('/:id/pause', requireRole('superadmin', 'admin', 'operator'), (req, res) => {
+  const l = db.prepare('SELECT vendor, licence_type FROM licences WHERE id = ?').get(req.params.id);
+  if (!l) return res.status(404).json({ error: 'Not found' });
+  const { until, reason } = req.body || {};
+  let u = null;
+  if (until !== undefined && until !== null && until !== '') {
+    if (typeof until !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(until) || Number.isNaN(Date.parse(until)) || new Date(until).toISOString().slice(0, 10) !== until) {
+      return res.status(400).json({ error: 'until must be a date in YYYY-MM-DD format' });
+    }
+    if (until < new Date().toISOString().slice(0, 10)) return res.status(400).json({ error: 'until must not be in the past' });
+    u = until;
+  }
+  const r = clean(typeof reason === 'string' ? reason : '').slice(0, 300) || null;
+  db.prepare("UPDATE licences SET paused=1, paused_until=?, pause_reason=?, updated_at=datetime('now') WHERE id=?").run(u, r, req.params.id);
+  writeAuditLog({
+    user_id: req.user.id, username: req.user.username, action: 'licence.pause',
+    entity_type: 'licence', entity_id: req.params.id, module: 'licences',
+    details: { vendor: l.vendor, licence_type: l.licence_type, until: u, reason: r }, ip_address: req.ip,
+  });
+  res.json({ ok: true, paused_until: u });
+});
+
+// POST /api/licences/:id/resume — ends the pause now (warnings for the expiry date return)
+router.post('/:id/resume', requireRole('superadmin', 'admin', 'operator'), (req, res) => {
+  const l = db.prepare('SELECT vendor, licence_type FROM licences WHERE id = ?').get(req.params.id);
+  if (!l) return res.status(404).json({ error: 'Not found' });
+  db.prepare("UPDATE licences SET paused=0, paused_until=NULL, pause_reason=NULL, updated_at=datetime('now') WHERE id=?").run(req.params.id);
+  writeAuditLog({
+    user_id: req.user.id, username: req.user.username, action: 'licence.resume',
+    entity_type: 'licence', entity_id: req.params.id, module: 'licences',
+    details: { vendor: l.vendor, licence_type: l.licence_type }, ip_address: req.ip,
+  });
+  res.json({ ok: true });
 });
 
 // POST /api/licences/:id/reveal-password

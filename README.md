@@ -273,6 +273,11 @@ back, and an amber banner on every page reminds you that alerts are muted.
 - **Licences** — vendor, type, seats, expiry, stored credentials (revealing a password is audited). Each licence has a
   renewal period that decides how early it warns: **monthly → 5 days** before expiry, **yearly → 35 days**
   (30 days if no period is set).
+  **Pause** a licence you will not pay for a while: pick an end date (or none, to stay paused until you press
+  *Resume*) and an optional reason. A paused licence stays in the list, marked *Paused*, and raises no expiry
+  warnings — no notification, status page, dashboard or assistant mention. When the end date passes the pause
+  ends by itself, the licence is flagged *Pause ended* and the normal warnings return, which is your reminder to pay
+  it. *Renew* also ends a pause. (*Hide* is different: it just removes the licence from the list, with no end date.)
 - **Entra ID Apps** — app registration secret expiry tracking, CSV export.
 
 ### Notifications

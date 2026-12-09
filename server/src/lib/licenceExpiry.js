@@ -36,4 +36,15 @@ function expiryState(expiryDate, period) {
   return { days, warn_days: warn, status: days < 0 ? 'expired' : days <= warn ? 'expiring' : 'ok' };
 }
 
-module.exports = { WARNING_DAYS, FALLBACK_WARNING_DAYS, normalizePeriod, warningDays, daysUntil, expiryState };
+// A licence is paused while paused = 1 and the optional end date has not passed yet.
+// Once the date passes the pause lapses by itself (no scheduler needed) and the licence is
+// back in expiry warnings, which doubles as the reminder to pay it again.
+const NOT_PAUSED_SQL = "(paused = 0 OR paused IS NULL OR (paused_until IS NOT NULL AND paused_until < date('now')))";
+
+function pauseState(l, today = new Date().toISOString().slice(0, 10)) {
+  if (!l.paused) return { active: false, ended: false };
+  if (l.paused_until && l.paused_until < today) return { active: false, ended: true };
+  return { active: true, ended: false };
+}
+
+module.exports = { NOT_PAUSED_SQL, pauseState, WARNING_DAYS, FALLBACK_WARNING_DAYS, normalizePeriod, warningDays, daysUntil, expiryState };

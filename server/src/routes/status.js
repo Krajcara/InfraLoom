@@ -2,7 +2,7 @@
 
 const express = require('express');
 const db = require('../db/database');
-const { expiryState } = require('../lib/licenceExpiry');
+const { expiryState, NOT_PAUSED_SQL } = require('../lib/licenceExpiry');
 const proxmox = require('../lib/proxmoxClient');
 const hyperv = require('../lib/hypervClient');
 const esxi = require('../lib/esxiClient');
@@ -69,7 +69,7 @@ router.get('/public/dashboard', async (req, res) => {
     .prepare("SELECT label, ssl_days FROM monitors WHERE enabled = 1 AND hidden = 0 AND ssl_days IS NOT NULL AND ssl_days <= 14 ORDER BY ssl_days ASC LIMIT 5")
     .all();
   const licencesExpiring = db
-    .prepare("SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND expiry_date IS NOT NULL")
+    .prepare(`SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND ${NOT_PAUSED_SQL} AND expiry_date IS NOT NULL`)
     .all()
     .map((l) => ({ vendor: l.vendor, licence_type: l.licence_type, expiry_date: l.expiry_date, ...expiryState(l.expiry_date, l.billing_period) }))
     .filter((l) => l.status === 'expiring' || l.status === 'expired') // per-licence window: monthly 5d, yearly 35d

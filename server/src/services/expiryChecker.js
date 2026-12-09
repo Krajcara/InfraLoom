@@ -3,7 +3,7 @@
 const db = require('../db/database');
 const { notify } = require('./notificationService');
 
-const { expiryState } = require('../lib/licenceExpiry');
+const { expiryState, NOT_PAUSED_SQL } = require('../lib/licenceExpiry');
 
 // Entra ID app secrets have no renewal-period concept — one fixed window.
 const WARNING_WINDOW_DAYS = 30;
@@ -20,7 +20,7 @@ function daysUntil(dateStr) {
 async function checkExpiries() {
   try {
     const licences = db
-      .prepare("SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND expiry_date IS NOT NULL")
+      .prepare(`SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND ${NOT_PAUSED_SQL} AND expiry_date IS NOT NULL`)
       .all()
       .map((l) => ({ ...l, days: expiryState(l.expiry_date, l.billing_period).days, status: expiryState(l.expiry_date, l.billing_period).status }))
       .filter((l) => l.status === 'expiring' || l.status === 'expired'); // per-licence window: monthly 5d, yearly 35d

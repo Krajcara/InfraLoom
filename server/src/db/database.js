@@ -489,6 +489,9 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_hv_node_metrics_conn_node ON hypervisor_node_metrics(connection_id, node);
 `);
 
+ensureColumn('licences', 'paused', 'INTEGER DEFAULT 0'); // 1 = payment paused: no expiry warnings while the pause lasts
+ensureColumn('licences', 'paused_until', 'TEXT'); // YYYY-MM-DD the pause ends (NULL = until resumed by hand)
+ensureColumn('licences', 'pause_reason', 'TEXT');
 ensureColumn('licences', 'billing_period', 'TEXT'); // 'monthly' | 'yearly' | NULL (not set) — decides how early expiry warnings start
 
 // InfraLoom is a monitoring tool: the Vulnerability Scanning, Kubernetes and Automation

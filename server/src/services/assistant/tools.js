@@ -5,7 +5,7 @@
 // strings and counts instead of raw rows. Nothing here changes anything — no power actions, no patching, no edits.
 
 const db = require('../../db/database');
-const { expiryState, daysUntil } = require('../../lib/licenceExpiry');
+const { expiryState, daysUntil, NOT_PAUSED_SQL } = require('../../lib/licenceExpiry');
 const maintenance = require('../maintenanceService');
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -114,7 +114,7 @@ function overview() {
 
   const ssl = monitors.filter((m) => m.ssl_days != null && m.ssl_days <= 14).map((m) => `${m.label}: ${m.ssl_days} days`);
   const lic = db
-    .prepare('SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND expiry_date IS NOT NULL')
+    .prepare(`SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND ${NOT_PAUSED_SQL} AND expiry_date IS NOT NULL`)
     .all()
     .map((l) => ({ ...l, ...expiryState(l.expiry_date, l.billing_period) }))
     .filter((l) => l.status === 'expiring' || l.status === 'expired')
@@ -305,7 +305,7 @@ function expiring({ days } = {}) {
     .all(d)
     .map((m) => `${m.label}: ${m.ssl_days < 0 ? 'EXPIRED' : `${m.ssl_days} days left`}`);
   const licences = db
-    .prepare('SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND expiry_date IS NOT NULL')
+    .prepare(`SELECT vendor, licence_type, expiry_date, billing_period FROM licences WHERE hidden = 0 AND ${NOT_PAUSED_SQL} AND expiry_date IS NOT NULL`)
     .all()
     .map((l) => ({ ...l, days: daysUntil(l.expiry_date) }))
     .filter((l) => l.days <= d)

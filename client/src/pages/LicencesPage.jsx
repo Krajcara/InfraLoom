@@ -104,6 +104,30 @@ export default function LicencesPage() {
     }
   }
 
+  async function pause(l) {
+    const until = prompt(`Pause "${l.vendor} — ${l.licence_type}"?\nNo expiry warnings while paused.\n\nPause until (YYYY-MM-DD), or leave empty to pause until you resume it:`, '');
+    if (until === null) return;
+    const reason = prompt('Reason (optional):', '');
+    if (reason === null) return;
+    try {
+      await api.post(`/licences/${l.id}/pause`, { until: until.trim() || undefined, reason: reason.trim() || undefined });
+      flash('Paused.');
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function resume(l) {
+    try {
+      await api.post(`/licences/${l.id}/resume`);
+      flash('Resumed.');
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
   async function reveal(l) {
     try {
       const data = await api.post(`/licences/${l.id}/reveal-password`);
@@ -230,20 +254,30 @@ export default function LicencesPage() {
         </thead>
         <tbody>
           {licences.map((l) => (
-            <tr key={l.id} className={l.hidden ? 'row-dimmed' : ''}>
+            <tr key={l.id} className={l.hidden || l.paused ? 'row-dimmed' : ''}>
               <td>{l.vendor}</td>
               <td>{l.url ? <a href={l.url} target="_blank" rel="noreferrer">{l.licence_type}</a> : l.licence_type}</td>
               <td>{l.licence_count}</td>
               <td>{l.licence_used}</td>
               <td>
                 {l.expiry_date ? (
-                  <span className={l.expiry_status === 'expired' ? 'error' : l.expiry_status === 'expiring' ? 'warning' : ''}>
+                  <span className={l.paused ? '' : l.expiry_status === 'expired' ? 'error' : l.expiry_status === 'expiring' ? 'warning' : ''}>
                     {l.expiry_date}
                   </span>
                 ) : (
                   '—'
                 )}
-                {l.expiry_date && (
+                {l.paused && (
+                  <div className="muted" style={{ fontSize: '0.8em' }}>
+                    <strong>Paused</strong>{l.paused_until ? ` until ${l.paused_until}` : ' until resumed'}{l.pause_reason ? ` — ${l.pause_reason}` : ''}
+                  </div>
+                )}
+                {l.pause_ended && (
+                  <div className="warning" style={{ fontSize: '0.8em' }}>
+                    Pause ended {l.paused_until} — renew when paid
+                  </div>
+                )}
+                {l.expiry_date && !l.paused && (
                   <div className="muted" style={{ fontSize: '0.8em' }}>
                     {l.billing_period ? `${l.billing_period} · warns ${l.warning_days}d before` : 'renewal period not set'}
                   </div>
@@ -267,6 +301,9 @@ export default function LicencesPage() {
                   <>
                     <button className="btn-link" onClick={() => openEdit(l)}>Edit</button>
                     <button className="btn-link" onClick={() => renew(l)}>Renew</button>
+                    {l.paused
+                      ? <button className="btn-link" onClick={() => resume(l)}>Resume</button>
+                      : <button className="btn-link" onClick={() => pause(l)}>Pause</button>}
                     <button className="btn-link" onClick={() => toggleHidden(l)}>{l.hidden ? 'Unhide' : 'Hide'}</button>
                     <button className="btn-link danger" onClick={() => remove(l)}>Delete</button>
                   </>

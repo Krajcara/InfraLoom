@@ -1,0 +1,14 @@
+modified ./README.md
+new      ./RELEASE-1.29.0.md
+modified ./client/package.json
+modified ./client/src/pages/LicencesPage.jsx
+modified ./package-lock.json
+modified ./package.json
+modified ./server/package.json
+modified ./server/src/db/database.js
+modified ./server/src/lib/licenceExpiry.js
+modified ./server/src/routes/licences.js
+modified ./server/src/routes/status.js
+modified ./server/src/services/assistant/tools.js
+modified ./server/src/services/expiryChecker.js
+new      ./server/tests/licences.pause.test.js
